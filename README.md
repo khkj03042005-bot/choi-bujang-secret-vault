@@ -1,11 +1,36 @@
-# BYTE BACK 방어전 · 2단계 「자료를 코드 밖으로 옮깁니다」
+# BYTE BACK 방어전 · 3단계 「진짜 로그인을 붙입니다」
 
-## 지금 작동하는 것 (2단계 저장점)
+## 지금 작동하는 것 (3단계 저장점)
 
-- 가상 메모 네 건은 더 이상 정적 파일(`/data.json`)이나 최신 Git 파일에 없습니다. 학습용 Supabase 테이블 `public.notes`에 있습니다.
-- 화면(`/`)은 Vercel 서버 함수 `api/notes.js`(`GET /api/notes`)로 같은 네 건을 읽어 보여 줍니다.
-- `/data.json`은 만들지 않으므로 404입니다. 빌드는 `public/aleph.json`(저장소·커밋·배포 주소·단계)을 계속 만듭니다.
-- 모든 응답에 `X-Content-Type-Options: nosniff`와 Content-Security-Policy 헤더를 붙입니다(`vercel.json`).
+- 화면(`/`)에서 Supabase Auth 이메일·비밀번호로 로그인·로그아웃합니다. 공식 SDK(`@supabase/supabase-js`)를 빌드 때 `public/vendor/supabase.js`로 복사해 같은 사이트에서 씁니다. 로그인 실패 이유는 화면에 보입니다.
+- 브라우저에는 공개용 값(Project URL, publishable key — `public/app-config.js`)만 있습니다. 서버 전용 secret key는 Vercel 환경변수 `SUPABASE_SECRET_KEY`에만 있습니다.
+- 서버 API는 요청의 `Authorization: Bearer <토큰>`을 틀의 `src/verify-login.mjs`(`createLoginVerifier`)로 검사합니다. 토큰이 없거나 검사에 실패하면 자료 없이 **401 JSON**(`{"error":"UNAUTHORIZED"}`)을 돌려줍니다. 브라우저가 보낸 userId·role은 믿지 않습니다.
+- 메모 API (`aleph.config.json`의 `allowedRoutes`):
+  - `GET /api/notes` → 로그인 사용자 소유(`owner_id`) 메모 배열 `[{id,title,body}]`
+  - `POST /api/notes` `{id?,title,body}` → 서버가 확인한 사용자 ID를 `owner_id`로 저장, `{id}` 반환(id는 UUID, 없으면 서버가 만듦)
+  - `GET·PUT·DELETE /api/notes/:id` → 한 건 `{id,title,body}`, 지운 뒤 GET은 404
+- 검사에 쓰는 발급자 정보는 `aleph.config.json`의 `identityProvider`(issuer·audience·jwksUrl)에 있습니다. 비밀 키는 없습니다.
+- `/data.json`은 404, `/aleph.json`은 계속 생성, 모든 응답에 `nosniff`·CSP 헤더.
+
+## 학습용 DB 변경
+
+`supabase/step3-notes-api.sql`을 Supabase SQL Editor에서 실행합니다: API용 `uid uuid` 칸 추가, 서버 키(service_role)에만 읽기·추가·수정·삭제 권한. 브라우저 역할(anon·authenticated)은 권한도 RLS 정책도 없습니다.
+
+## 남은 허점 (4단계에서 고침)
+
+- **소유자 검사가 없습니다.** `GET·PUT·DELETE /api/notes/:id`는 로그인만 확인합니다. 로그인한 B가 A의 메모 id를 알면 읽고·고치고·지울 수 있습니다. 로그인은 신원 확인일 뿐, 타인 자료 접근 차단은 4단계입니다.
+- 2단계에서 남긴 옛 공개 이력(첫 커밋 `7d54173`, 이전 배포의 `data.json`)은 여전히 지워지지 않았습니다.
+
+## 직접 확인하는 법
+
+1. 시크릿 창에서 `/` → 로그인 화면만 보이고 메모가 없어야 합니다. `/api/notes`를 직접 열면 401 JSON.
+2. A 계정(Supabase Authentication → Users에서 만든 계정)으로 로그인 → 가상 메모 추가·수정·삭제가 되어야 합니다.
+3. 로그아웃 → 다시 로그인 화면으로 돌아가고 메모가 사라져야 합니다.
+4. 개발자 도구(F12) → Sources에서 `sb_secret`을 검색 → 없어야 합니다.
+
+---
+
+## 2단계 기록 (참고)
 
 ## 학습용 DB와 키 (값은 Git에 넣지 않습니다)
 

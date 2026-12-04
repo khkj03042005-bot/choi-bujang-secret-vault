@@ -8,3 +8,4 @@ public/aleph.json
 # 2단계: 가상 메모 시드는 Supabase SQL Editor에서만 씁니다. 공개 저장소에 올리지 않습니다.
 supabase/*.local.sql
 public/data.json
+public/vendor/

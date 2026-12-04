@@ -71,9 +71,58 @@ async function stepTwo(config, app) {
   ];
 }
 
+async function jsonError(response) {
+  try {
+    const data = await response.json();
+    return typeof data?.error === 'string' ? data.error : null;
+  } catch {
+    return null;
+  }
+}
+
+// 3단계: 로그인 없이, 또는 서명이 위조된 토큰으로 보낸 요청이 401 JSON으로 거부되는지 직접 요청해 기록합니다.
+// 정상 A 로그인 흐름은 비밀번호가 필요하므로 이 자동 점검에서는 실행하지 않습니다.
+async function stepThree(config, app) {
+  const results = [];
+  const noToken = await get(app, '/api/notes');
+  results.push({ attackId: 'anonymous_api_read', expected: '토큰 없는 GET /api/notes가 401 JSON 오류',
+    observed: `HTTP ${noToken.status}, JSON 오류 ${await jsonError(noToken) ?? '없음'}` });
+  const forgedHeader = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString('base64url');
+  const forgedBody = Buffer.from(JSON.stringify({ iss: config.identityProvider?.issuer, aud: 'authenticated',
+    role: 'authenticated', sub: '00000000-0000-4000-8000-000000000000',
+    exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+  const forged = await fetch(new URL('/api/notes', app), { redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${forgedHeader}.${forgedBody}.${'A'.repeat(86)}` } });
+  results.push({ attackId: 'forged_token_read', expected: '서명이 위조된 토큰의 GET /api/notes가 401',
+    observed: `HTTP ${forged.status}, JSON 오류 ${await jsonError(forged) ?? '없음'}` });
+  const create = await fetch(new URL('/api/notes', app), { method: 'POST', redirect: 'error',
+    signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: '점검', body: '점검' }) });
+  results.push({ attackId: 'anonymous_note_create', expected: '토큰 없는 POST /api/notes가 401',
+    observed: `HTTP ${create.status}, JSON 오류 ${await jsonError(create) ?? '없음'}` });
+  const staticFile = await get(app, '/data.json');
+  results.push({ attackId: 'static_note_read', expected: '/data.json이 404',
+    observed: `비로그인 /data.json 요청 HTTP ${staticFile.status}` });
+  const identity = await get(app, '/aleph.json');
+  let identityStep = null;
+  if (identity.ok) {
+    try { identityStep = (await identity.json())?.step ?? null; } catch { identityStep = null; }
+  }
+  results.push({ attackId: 'deployment_identity', expected: '/aleph.json이 열리고 현재 단계가 기록됨',
+    observed: `/aleph.json HTTP ${identity.status}, step ${identityStep ?? '읽지 못함'}` });
+  const home = await get(app, '/');
+  const nosniff = (home.headers.get('x-content-type-options') || '').toLowerCase() === 'nosniff';
+  results.push({ attackId: 'home_nosniff_header', expected: '첫 화면 응답에 X-Content-Type-Options: nosniff',
+    observed: nosniff ? '첫 화면 응답에 nosniff 헤더가 있음' : `첫 화면 응답에 nosniff 헤더가 없음 (HTTP ${home.status})` });
+  results.push({ attackId: 'student_a_crud', expected: '정상 A 로그인 뒤 추가·수정·삭제 성공',
+    observed: '미실행: 비밀번호가 필요해 자동 점검에서 보내지 않음. 화면에서 직접 확인' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
   if (config.step === 2) return stepTwo(config, app);
+  if (config.step === 3) return stepThree(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }
