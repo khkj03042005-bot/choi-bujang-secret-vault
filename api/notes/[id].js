@@ -1,6 +1,5 @@
-// 3단계: GET·PUT·DELETE /api/notes/:id
-// 로그인 여부는 검사하지만, 아직 소유자 검사는 하지 않습니다.
-// 알려진 허점(4단계에서 고침): 로그인한 B가 A의 메모 id를 알면 읽고·고치고·지울 수 있습니다.
+// 4단계: GET·PUT·DELETE /api/notes/:id — 본인 메모만 허용합니다.
+// 남의 메모는 존재 여부도 알리지 않도록 없는 메모와 똑같이 404로 답합니다.
 import { database, dbFailed, isUuid, noteInput, requireUser, sendJson, toNote } from '../../lib/server.mjs';
 
 export default async function handler(request, response) {
@@ -20,7 +19,7 @@ export default async function handler(request, response) {
 
   if (request.method === 'GET') {
     const { data, error } = await db.from('notes')
-      .select('uid, title, content').eq('uid', id).maybeSingle();
+      .select('uid, title, content').eq('uid', id).eq('owner_id', user.userId).maybeSingle();
     if (error) { dbFailed(response, '한 건 조회', error); return; }
     if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
     sendJson(response, 200, toNote(data));
@@ -30,8 +29,10 @@ export default async function handler(request, response) {
   if (request.method === 'PUT') {
     const input = noteInput(request.body);
     if (!input) { sendJson(response, 400, { error: 'INVALID_NOTE', message: 'title(1~200자)과 body(5000자 이하) 문자열이 필요합니다.' }); return; }
+    // 기존 행도 본인 것만 찾고, 바뀐 행의 소유자도 본인으로 고정합니다(본문의 owner_id는 무시).
     const { data, error } = await db.from('notes')
-      .update({ title: input.title, content: input.content }).eq('uid', id)
+      .update({ owner_id: user.userId, title: input.title, content: input.content })
+      .eq('uid', id).eq('owner_id', user.userId)
       .select('uid, title, content').maybeSingle();
     if (error) { dbFailed(response, '수정', error); return; }
     if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
@@ -39,7 +40,8 @@ export default async function handler(request, response) {
     return;
   }
 
-  const { data, error } = await db.from('notes').delete().eq('uid', id).select('uid').maybeSingle();
+  const { data, error } = await db.from('notes').delete()
+    .eq('uid', id).eq('owner_id', user.userId).select('uid').maybeSingle();
   if (error) { dbFailed(response, '삭제', error); return; }
   if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
   sendJson(response, 200, { id, deleted: true });
