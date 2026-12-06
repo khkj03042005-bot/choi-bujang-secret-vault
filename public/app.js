@@ -1,6 +1,5 @@
-// 3단계 화면: Supabase Auth 공식 SDK로 로그인·로그아웃하고,
-// 받은 접근 토큰을 Authorization 헤더에 실어 서버 API를 부릅니다.
-// 비밀번호나 토큰을 직접 만들거나 저장·출력하지 않습니다. 서버 전용 키는 여기에 없습니다.
+// 5단계 화면: 로그인은 서버 함수(/api/auth/login)가 대신 하고, 브라우저에는 공개 키가 없습니다.
+// 받은 접근 토큰은 이 탭의 sessionStorage에만 두고 Authorization 헤더로 서버 API를 부릅니다.
 (() => {
   const $ = selector => document.querySelector(selector);
   const loginView = $('#login-view');
@@ -13,15 +12,8 @@
   const bodyInput = $('#note-body');
   const submit = $('#note-submit');
   const cancel = $('#note-cancel');
+  const STORE = 'vault-session';
   let editingId = null;
-
-  const config = window.APP_CONFIG ?? {};
-  if (!window.supabase?.createClient || !config.supabaseUrl || !config.publishableKey
-      || config.publishableKey.startsWith('REPLACE')) {
-    loginError.textContent = '로그인 설정을 불러오지 못했습니다. app-config.js의 Project URL과 publishable key를 확인하세요.';
-    return;
-  }
-  const auth = window.supabase.createClient(config.supabaseUrl, config.publishableKey).auth;
 
   const loginMessages = {
     invalid_credentials: '이메일 또는 비밀번호가 맞지 않습니다.',
@@ -29,21 +21,30 @@
     over_request_rate_limit: '시도가 너무 많습니다. 잠시 뒤 다시 해 주세요.',
   };
 
-  async function token() {
-    const { data } = await auth.getSession();
-    return data.session?.access_token ?? null;
+  function readSession() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(STORE) ?? 'null');
+      if (saved && typeof saved.token === 'string' && Date.now() < saved.expires) return saved;
+    } catch { /* 깨진 값은 지웁니다 */ }
+    sessionStorage.removeItem(STORE);
+    return null;
   }
 
   async function api(path, options = {}) {
-    const access = await token();
+    const session = readSession();
     const response = await fetch(path, {
       ...options,
       cache: 'no-store',
       headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+        ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
     });
     let data = null;
     try { data = await response.json(); } catch { data = null; }
+    if (response.status === 401 && session) {
+      sessionStorage.removeItem(STORE);
+      await showState(null);
+      loginError.textContent = '로그인이 만료되었습니다. 다시 로그인해 주세요.';
+    }
     if (!response.ok) {
       throw new Error(data?.message ?? data?.error ?? `요청 실패 (HTTP ${response.status})`);
     }
@@ -113,7 +114,7 @@
     loginView.hidden = signedIn;
     appView.hidden = !signedIn;
     if (signedIn) {
-      $('#who').textContent = session.user?.email ?? '로그인 사용자';
+      $('#who').textContent = session.email ?? '로그인 사용자';
       await loadNotes();
     } else {
       list.replaceChildren();
@@ -124,19 +125,35 @@
   $('#login-form').addEventListener('submit', async event => {
     event.preventDefault();
     loginError.textContent = '';
-    const { data, error } = await auth.signInWithPassword({
-      email: $('#email').value.trim(), password: $('#password').value,
-    });
-    $('#password').value = '';
-    if (error) {
-      loginError.textContent = `로그인 실패: ${loginMessages[error.code] ?? error.message}`;
+    let response;
+    let data = null;
+    try {
+      response = await fetch('/api/auth/login', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: $('#email').value.trim(), password: $('#password').value }),
+      });
+      data = await response.json().catch(() => null);
+    } catch {
+      loginError.textContent = '로그인 실패: 서버에 연결하지 못했습니다.';
       return;
     }
-    await showState(data.session);
+    $('#password').value = '';
+    if (!response.ok || !data?.access_token) {
+      loginError.textContent = `로그인 실패: ${loginMessages[data?.code] ?? data?.message ?? '다시 시도해 주세요.'}`;
+      return;
+    }
+    sessionStorage.setItem(STORE, JSON.stringify({
+      token: data.access_token,
+      email: data.email,
+      expires: Date.now() + (data.expires_in - 10) * 1000,
+    }));
+    await showState(readSession());
   });
 
   $('#logout').addEventListener('click', async () => {
-    await auth.signOut();
+    sessionStorage.removeItem(STORE);
     await showState(null);
   });
 
@@ -157,5 +174,5 @@
     } catch (error) { appError.textContent = `저장 실패: ${error.message}`; }
   });
 
-  auth.getSession().then(({ data }) => showState(data.session));
+  showState(readSession());
 })();
