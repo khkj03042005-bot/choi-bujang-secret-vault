@@ -13,11 +13,6 @@ await mkdir(resolve(root, 'public'), { recursive: true });
 // 예전 로컬 빌드가 남긴 공개 메모 파일이 배포 결과물에 섞이지 않게 지웁니다.
 await rm(resolve(root, 'public', 'data.json'), { force: true });
 console.log('공개 data.json은 만들지 않습니다. 메모는 /api/notes 서버 함수가 읽습니다.');
-// 3단계: 로그인 화면이 쓰는 Supabase 공식 SDK를 같은 사이트에서 내보냅니다(CSP 'self').
-await mkdir(resolve(root, 'public', 'vendor'), { recursive: true });
-await copyFile(resolve(root, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js'),
-  resolve(root, 'public', 'vendor', 'supabase.js'));
-console.log('Supabase SDK를 public/vendor/supabase.js에 복사했습니다.');
 if (!process.argv.includes('--local')) {
   const identity = deploymentIdentity(process.env, config);
   await writeFile(resolve(root, 'public', 'aleph.json'),
