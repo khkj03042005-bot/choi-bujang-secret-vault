@@ -66,7 +66,36 @@
     return data;
   }
 
+  // 작전실용 확인 요청: 상태와 요청 ID만 돌려주며 로그아웃·화면 전환은 하지 않습니다.
+  async function probe(path, { method = 'GET', body = '', token = 'mine', proof = 'valid', signedPath, signedBody } = {}) {
+    const part = value => base64url(new TextEncoder().encode(JSON.stringify(value)));
+    const forged = `${part({ alg: 'ES256', typ: 'JWT' })}.${part({ role: 'authenticated', exp: 4102444800 })}.${'A'.repeat(86)}`;
+    const bearer = token === 'mine' ? account?.token : token === 'forged' ? forged : null;
+    const response = await fetch(path, { method, cache: 'no-store', ...(body ? { body } : {}),
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        ...(proof === 'valid' ? await deviceHeaders(signedPath ?? path, method, signedBody ?? body) : {}) } });
+    const data = await response.json().catch(() => null);
+    return { status: response.status, error: data?.error ?? null, data,
+      requestId: response.headers.get('x-request-id') ?? response.headers.get('x-vercel-id') };
+  }
+
+  function clearWarRoom() {
+    $('#war-summary').replaceChildren();
+    $('#war-rows').replaceChildren();
+  }
+
+  $('#war-run').addEventListener('click', async () => {
+    const button = $('#war-run');
+    button.disabled = true;
+    try { await window.warRoom.run(probe, $('#war-summary'), $('#war-rows')); }
+    catch (error) { appError.textContent = `작전실 확인 실패: ${error.message}`; }
+    button.disabled = false;
+  });
+  $('#war-copy').addEventListener('click', () => navigator.clipboard.writeText(window.warRoom.markdown()));
+
   function showDevice(status, message = '') {
+    clearWarRoom();
     device = null;
     list.replaceChildren();
     resetForm();
@@ -178,6 +207,7 @@
   async function showState(session, message = '') {
     account = session;
     device = null;
+    clearWarRoom();
     list.replaceChildren();
     resetForm();
     deviceId.textContent = '';

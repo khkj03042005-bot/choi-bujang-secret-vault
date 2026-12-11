@@ -1,4 +1,48 @@
-# BYTE BACK 방어전 · 11단계 「나만의 접속 앱을 완성합니다」
+# BYTE BACK 방어전 · 12단계 「탈환 작전실을 완성합니다」
+
+## 탈환 작전실
+
+승인된 기기로 자료를 연 화면 아래 **탈환 작전실 → 지금 확인하기**를 누릅니다.
+
+- `[서버 기록]`은 `GET /api/ops/summary`가 DB와 저장소에서 읽은 값, `[가상 입력]`은 서버에서 가상 사건으로 판정기·탐지기를 호출한 결과, `[미실행]`은 확인하지 않은 것입니다. 메모 본문은 표시하지 않습니다.
+- 표의 "일치"는 방금 받은 HTTP 상태와 오류 코드로만 정합니다. 요청 ID와 확인 시각이 함께 남고 **표 복사**로 가져갈 수 있습니다.
+- 거부 요청의 요청 ID는 Vercel 로그의 `access denied` 줄과 대조합니다. 허용 요청과 공개 파일은 거부 로그에 없습니다.
+- 41종 총공세 시험은 실행하지 않았습니다. 이 화면은 통과로 판정하지 않습니다.
+
+## 출처: 학생 작업과 제공된 것
+
+| 구분 | 내용 |
+|---|---|
+| 제공 | 접속 엔진은 **ALEPH SDP 엔진**을 사용합니다(요청 계약 `docs/DECIDER_REQUEST.md`, 이 저장소에 엔진 코드는 없음). 시작 틀 `ChoiTimo/aleph-defense-starter`의 `src/verify-login.mjs`, 시험·묶음 스크립트, 사건 계약 문서 |
+| 학생 | 판정기 `src/decider.mjs`, 탐지 규칙 `src/detect.mjs`, 접속 앱(`public/`, `api/device`, `lib/device.mjs`), 자료실 API, 정책 복원, 작전실 |
+| 도구 | Claude Code의 도움으로 작성했습니다 |
+
+## 설치·실행·중지·복구 (기준: 「12단계 저장점」 커밋)
+
+**설치**
+1. Node 22 이상에서 저장소를 받아 `npm install`.
+2. Supabase SQL Editor에서 `supabase/step3-notes-api.sql`, `step10-backup.sql`, `step11-devices.sql`을 실행합니다(`public.notes` 테이블이 먼저 있어야 합니다. 2단계 기록 참고).
+3. Vercel 환경변수 `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`를 설정 화면에 직접 넣고 배포합니다. 값은 저장소에 넣지 않습니다.
+4. `aleph.config.json`의 `publicAppUrl`, `identityProvider`를 본인 것으로 맞춥니다.
+
+**실행**
+- 판정기: `npm run decider:test` · 탐지 규칙: `npm run detect:test` · 정책 복원 연습: `npm run policy -- drill`
+- 접속 앱·자료실: 배포 주소에서 로그인 → 기기 승인(11단계 절차) → 자료 열기. 브라우저 메뉴의 "앱 설치"로 설치할 수 있습니다.
+- 자기 점검과 제출 묶음: `npm run bundle`
+
+**중지**
+- 기기 하나: `update public.device_credentials set approved = false where id = '기기 ID';` (다음 요청부터 403)
+- 모든 기기: `update public.device_credentials set approved = false;`
+- 사이트 전체: Vercel 프로젝트 설정에서 Pause Project.
+
+**복구**
+- 정책: `npm run policy -- restore`로 확인 후 `restore --apply`(시험 사본 대상). 운영 코드는 `git revert <커밋>` 후 푸시합니다.
+- 메모 한 건: 10단계의 `POST /api/recovery/memo` 절차.
+- 정책 사본(`backup/policy/`)은 10단계 시점이며 `step11-devices.sql`은 포함하지 않습니다.
+
+---
+
+# 11단계 「나만의 접속 앱을 완성합니다」
 
 ## 11단계에서 더한 것
 

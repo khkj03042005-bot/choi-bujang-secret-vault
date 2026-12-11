@@ -5,8 +5,8 @@ import { database, dbFailed, isUuid, noteInput, requireUser, sendJson, toNote } 
 
 // 남의 메모와 없는 메모를 구별해 알려 주지 않고, 서버 기록에만 거부 사유를 남깁니다.
 function notOwned(request, response, id) {
-  logDenied('not_owner_or_missing', request.method, `note:${id}`);
-  sendJson(response, 404, { error: 'NOT_FOUND' });
+  const requestId = logDenied('not_owner_or_missing', request.method, `note:${id}`);
+  sendJson(response, 404, { error: 'NOT_FOUND' }, requestId);
 }
 
 export default async function handler(request, response) {

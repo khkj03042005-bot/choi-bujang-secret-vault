@@ -237,6 +237,15 @@ async function stepEleven(config, app) {
   return results;
 }
 
+// 12단계: 작전실 요약 API의 비로그인 거부를 더합니다.
+async function stepTwelve(config, app) {
+  const results = await stepEleven(config, app);
+  const response = await get(app, '/api/ops/summary');
+  results.push({ attackId: 'anonymous_ops_summary', expected: '토큰 없는 작전실 요약 요청이 401',
+    observed: `HTTP ${response.status}, JSON 오류 ${await jsonError(response) ?? '없음'}` });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
@@ -248,5 +257,6 @@ export async function runAttackChecks(config) {
   if (config.step === 9) return stepNine(config, app);
   if (config.step === 10) return stepTen(config, app);
   if (config.step === 11) return stepEleven(config, app);
+  if (config.step === 12) return stepTwelve(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }

@@ -17,8 +17,8 @@ export default async function handler(request, response) {
 
   const id = request.query?.id;
   if (request.method !== 'GET') {
-    logDenied('notice_read_only', request.method, `notice:${id}`);
-    sendJson(response, 403, { error: 'NOTICE_READ_ONLY', message: '공지는 읽기만 할 수 있습니다.' });
+    const requestId = logDenied('notice_read_only', request.method, `notice:${id}`);
+    sendJson(response, 403, { error: 'NOTICE_READ_ONLY', message: '공지는 읽기만 할 수 있습니다.' }, requestId);
     return;
   }
   const notice = findNotice(id);
