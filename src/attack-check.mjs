@@ -141,11 +141,32 @@ async function stepSix(config, app) {
   return results;
 }
 
+// 7단계: 앞 단계 점검에 복합 이상 사건의 추가 확인 규칙(로컬 가상 요청)을 더합니다.
+async function stepSeven(config, app) {
+  const results = await stepSix(config, app);
+  const { decide } = await import('./decider.mjs');
+  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+  const { suspicious } = fixtureRequests();
+  for (const [attackId, expected, stepUp] of [
+    ['decider_unusual_access', '로컬 판정기: 복합 이상 가상 사건은 step_up', suspicious.stepUp],
+    ['decider_unusual_reverified', '로컬 판정기: 다시 확인한 복합 이상 가상 사건은 allow',
+      { verified: true, authAgeSeconds: 60 }],
+  ]) {
+    const response = await decide({ ...suspicious, stepUp });
+    results.push({ attackId, expected,
+      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+  }
+  results.push({ attackId: 'live_step_up_block', expected: '다시 로그인하기 전에는 실제 자료가 나가지 않음',
+    observed: '미실행: 이 저장소에는 반 엔진 연결과 재로그인 확인 계약의 집행 경로가 없음' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
   if (config.step === 2) return stepTwo(config, app);
   if (config.step === 3) return stepThree(config, app);
   if (config.step === 6) return stepSix(config, app);
+  if (config.step === 7) return stepSeven(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }
