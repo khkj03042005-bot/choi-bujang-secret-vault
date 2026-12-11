@@ -1,6 +1,22 @@
-# BYTE BACK 방어전 · 3단계 「진짜 로그인을 붙입니다」
+# BYTE BACK 방어전 · 6단계 「등록한 기기만 자료실에 들어옵니다」
 
-## 지금 작동하는 것 (3단계 저장점)
+## 지금 작동하는 것 (6단계 저장점)
+
+- 로그인: 브라우저는 `POST /api/auth/login`만 부르고 서버가 Supabase에 로그인합니다. 브라우저에는 공개 키가 없습니다(5단계). 서버 환경변수는 `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`입니다.
+- 메모 API: 로그인 토큰이 없거나 틀리면 401, 본인 메모만 읽고 고치고 지울 수 있으며 남의 메모는 404입니다(4단계).
+- 판정기(`src/decider.mjs`, 규칙 `device_registered`): `deviceRegistered`가 `true`인 요청만 `allow`, 그 밖(미등록·값 없음)은 `deny`·`device_not_registered`입니다. 판정기는 반 엔진이 부르는 함수이며, 위 웹 화면의 API는 이 함수를 부르지 않습니다.
+- 따로 설치할 접속 프로그램은 없습니다.
+
+## 6단계 확인 순서
+
+1. `npm install`
+2. `npm run decider:test` → `통과 · 등록 기기의 정상 요청`, `통과 · 미등록 기기의 가상 요청` 두 줄이 보여야 합니다. 두 번째 줄은 미등록 요청이 `deny`·`device_not_registered`로 거부됐다는 뜻입니다.
+3. 배포 주소에서 로그인해 기존 메모 화면이 그대로 열리는지 확인합니다.
+4. 이 시험은 가상 요청 연습이며 심판 판정이 아닙니다. 미등록 기기의 실제 공격은 심판이 확인합니다.
+
+---
+
+## 3단계 기록 (참고)
 
 - 화면(`/`)에서 Supabase Auth 이메일·비밀번호로 로그인·로그아웃합니다. 공식 SDK(`@supabase/supabase-js`)를 빌드 때 `public/vendor/supabase.js`로 복사해 같은 사이트에서 씁니다. 로그인 실패 이유는 화면에 보입니다.
 - 브라우저에는 공개용 값(Project URL, publishable key — `public/app-config.js`)만 있습니다. 서버 전용 secret key는 Vercel 환경변수 `SUPABASE_SECRET_KEY`에만 있습니다.
@@ -16,7 +32,7 @@
 
 `supabase/step3-notes-api.sql`을 Supabase SQL Editor에서 실행합니다: API용 `uid uuid` 칸 추가, 서버 키(service_role)에만 읽기·추가·수정·삭제 권한. 브라우저 역할(anon·authenticated)은 권한도 RLS 정책도 없습니다.
 
-## 남은 허점 (4단계에서 고침)
+## 3단계 당시 남은 허점 (4단계에서 고침)
 
 - **소유자 검사가 없습니다.** `GET·PUT·DELETE /api/notes/:id`는 로그인만 확인합니다. 로그인한 B가 A의 메모 id를 알면 읽고·고치고·지울 수 있습니다. 로그인은 신원 확인일 뿐, 타인 자료 접근 차단은 4단계입니다.
 - 2단계에서 남긴 옛 공개 이력(첫 커밋 `7d54173`, 이전 배포의 `data.json`)은 여전히 지워지지 않았습니다.

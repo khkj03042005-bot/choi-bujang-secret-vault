@@ -119,10 +119,33 @@ async function stepThree(config, app) {
   return results;
 }
 
+// 6단계: 기존 거부 요청을 다시 보내고, 판정기의 기기 등록 규칙은 가상 요청으로 로컬 호출해 기록합니다.
+async function stepSix(config, app) {
+  const results = await stepThree(config, app);
+  const original = await fetch(config.originalApiUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  results.push({ attackId: 'original_api_direct_read', expected: '키 없는 원본 자료 API 요청이 401로 거부',
+    observed: `키 없이 원본 API GET HTTP ${original.status}` });
+  const { decide } = await import('./decider.mjs');
+  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+  const { normal } = fixtureRequests();
+  for (const [attackId, expected, deviceRegistered] of [
+    ['decider_registered_device', '로컬 판정기: 등록 기기 가상 요청은 allow', true],
+    ['decider_unregistered_device', '로컬 판정기: 미등록 기기 가상 요청은 deny·device_not_registered', false],
+  ]) {
+    const response = await decide({ ...normal, deviceRegistered });
+    results.push({ attackId, expected,
+      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+  }
+  results.push({ attackId: 'live_unregistered_device', expected: '미등록 기기의 실제 접속이 거부',
+    observed: '미실행: 반 엔진을 거치는 실제 기기 접속은 심판이 확인' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
   if (config.step === 2) return stepTwo(config, app);
   if (config.step === 3) return stepThree(config, app);
+  if (config.step === 6) return stepSix(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }
