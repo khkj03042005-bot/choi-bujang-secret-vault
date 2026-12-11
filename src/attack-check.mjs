@@ -201,6 +201,26 @@ async function stepNine(config, app) {
   return results;
 }
 
+// 10단계: 정책 복원 연습과 비로그인 복구 경로 거부를 더합니다. 결과는 최대 20개라 미실행 항목은 하나로 묶습니다.
+async function stepTen(config, app) {
+  const results = (await stepNine(config, app)).filter(item => !item.attackId.startsWith('live_'));
+  const { drill, restore, checkTestPolicy } = await import('../scripts/policy.mjs');
+  await drill();
+  const broken = await checkTestPolicy();
+  await restore(undefined, { apply: true });
+  const restored = await checkTestPolicy();
+  results.push({ attackId: 'policy_restore_drill',
+    expected: '시험 정책: 변경 뒤 미등록 기기 allow, 사본 복원 뒤 deny, 정상 요청 allow',
+    observed: `로컬 시험 사본: 변경 뒤 ${broken.unregistered}, 복원 뒤 ${restored.unregistered}, 정상 ${restored.normal} (운영 정책 아님)` });
+  const recovery = await fetch(new URL('/api/recovery/memo', app),
+    { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000) });
+  results.push({ attackId: 'anonymous_restore', expected: '토큰 없는 복구 요청이 401',
+    observed: `HTTP ${recovery.status}, JSON 오류 ${await jsonError(recovery) ?? '없음'}` });
+  results.push({ attackId: 'live_not_run', expected: '실제 계정·기기 접속의 거부와 B 메모 복구를 확인',
+    observed: '미실행: 미등록 기기, 재로그인 전 차단, 남의 자료 접근, B 계정 메모 복구는 자동 점검에서 보내지 않음' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
@@ -210,5 +230,6 @@ export async function runAttackChecks(config) {
   if (config.step === 7) return stepSeven(config, app);
   if (config.step === 8) return stepEight(config, app);
   if (config.step === 9) return stepNine(config, app);
+  if (config.step === 10) return stepTen(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }

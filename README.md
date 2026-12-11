@@ -1,4 +1,37 @@
-# BYTE BACK 방어전 · 9단계 「도플갱어를 찾고 권한을 거둡니다」
+# BYTE BACK 방어전 · 10단계 「백업에서 자료실을 되살립니다」
+
+## 안전 정책 사본과 복원
+
+- 안전 정책: `src/decider.mjs`의 규칙, `aleph.config.json`의 `allowedRoutes`, DB 접근 정책(`supabase/step3-notes-api.sql`, `step10-backup.sql`).
+- 사본과 SHA-256 해시: `backup/policy/`. 사본이 없거나 해시가 다르면 모든 명령이 중단합니다.
+- `npm run policy -- drill` → 시험 사본(`artifacts/policy-drill/`)의 규칙 한 줄을 일부러 바꿉니다. 실제 운영 파일은 바꾸지 않습니다.
+- `npm run policy -- diff` → 사본과 시험 정책의 차이만 보여 줍니다.
+- `npm run policy -- restore` → 바뀔 항목을 먼저 보여 줍니다. `restore --apply`를 해야 그 항목만 되돌리며 `audit.log`는 지우지 않습니다.
+
+## 메모 한 건 복구
+
+- 대상: 시험 계정 B의 가상 메모(제목 `복구 대상`), ID `5a0e10b0-0000-4000-8000-00000000000b`.
+- 서비스 `notes`, 경로 `POST /api/recovery/memo`. B로 로그인한 토큰만 실행할 수 있고 요청 본문은 읽지 않습니다.
+- 비공개 사본: DB의 `notes_backup`(서버는 읽기만), 감사 기록 `notes_audit`(추가·읽기만). 만드는 법은 `supabase/step10-backup.sql` 첫머리를 따릅니다.
+- 이 경로는 판정기의 허용 목록(`allowedRoutes`)에 넣지 않았습니다.
+
+## 복구 뒤 다시 확인할 순서
+
+| 단계 | 정상 요청 | 거부되어야 할 요청 | 실행 상태 |
+|---|---|---|---|
+| 1·2 | 첫 화면 열기 | `/data.json` 404 | 거부 요청은 `npm run bundle`이 확인 |
+| 3 | 로그인 후 목록 | 토큰 없음·위조 토큰 401 | 거부 요청은 `bundle`이 확인, 로그인은 직접 |
+| 4 | A가 자기 메모 읽기·수정 | B가 A의 메모 id 요청 404 | 미실행(직접) |
+| 5 | 서버를 통한 로그인 | 원본 DB API 직접 요청 401 | 거부 요청은 `bundle`이 확인 |
+| 6 | 등록 기기 | 미등록 기기 | `npm run decider:test`(가상) |
+| 7 | 정상 접속 | 복합 이상 접속 `step_up` | `npm run decider:test`(가상) |
+| 8 | 공지 읽기 | 공지 수정 403, 메모 전체 목록(판정기) | 비로그인 401만 `bundle`이 확인, 로그인 요청은 직접 |
+| 9 | 120건 이하 `observe` | 121건 `propose_revocation` | `npm run detect:test`(가상) |
+| 10 | B가 복구 실행, ID·주인·해시 일치 | A·비로그인의 복구 요청 | 비로그인만 `bundle`이 확인, 계정 요청은 미실행 |
+
+---
+
+# 9단계 「도플갱어를 찾고 권한을 거둡니다」
 
 ## 9단계에서 더한 것
 

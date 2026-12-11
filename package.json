@@ -11,7 +11,8 @@
     "detect:test": "node scripts/detect-test.mjs",
     "fixture:7": "node scripts/fixture-7.mjs",
     "xdr:run": "node scripts/xdr-run.mjs",
-    "memo:scan": "node scripts/memo-scan.mjs"
+    "memo:scan": "node scripts/memo-scan.mjs",
+    "policy": "node scripts/policy.mjs"
   },
   "engines": {
     "node": ">=22"
