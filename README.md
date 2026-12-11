@@ -1,4 +1,15 @@
-# BYTE BACK 방어전 · 8단계 「자료마다 갈 수 있는 구역을 나눕니다」
+# BYTE BACK 방어전 · 9단계 「도플갱어를 찾고 권한을 거둡니다」
+
+## 9단계에서 더한 것
+
+- 탐지기(`src/detect.mjs`, 규칙 `burst_read`): 같은 `identity.sub`의 GET이 어느 10분 구간에서든 120건을 넘으면 `{action:'propose_revocation', reasonCode:'burst_read', subject}`를, 아니면 `{action:'observe'}`를 돌려줍니다.
+- `at`, `method`, `identity.sub`만 읽고 저장·출력하지 않습니다. 판정기와 기기 권한은 바꾸지 않았습니다.
+- 확인: `npm run detect:test`(통과 6줄).
+- 미실행: 회수를 실제로 집행하는 경로는 이 저장소에 없습니다. 회수 뒤 재접속 차단은 반 엔진 연결이 필요하며 확인하지 않았습니다.
+
+---
+
+# 8단계 「자료마다 갈 수 있는 구역을 나눕니다」
 
 ## 8단계에서 더한 것
 

@@ -188,6 +188,19 @@ async function stepEight(config, app) {
   return results;
 }
 
+// 9단계: 탐지기의 가상 사건 결과를 한 줄로 더합니다(점검 결과는 최대 20개).
+async function stepNine(config, app) {
+  const results = await stepEight(config, app);
+  const { detect } = await import('./detect.mjs');
+  const reads = count => Array.from({ length: count }, (_, index) => ({
+    at: new Date(Date.UTC(2026, 9, 1) + index * 1000).toISOString(),
+    method: 'GET', identity: { sub: 'learner_fixture' } }));
+  results.push({ attackId: 'detector_burst_read',
+    expected: '로컬 탐지기: 10분 안 120건은 observe, 121건은 propose_revocation',
+    observed: `로컬 함수 호출 결과 120건 ${detect(reads(120)).action}, 121건 ${detect(reads(121)).action} (실제 회수 아님)` });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
@@ -196,5 +209,6 @@ export async function runAttackChecks(config) {
   if (config.step === 6) return stepSix(config, app);
   if (config.step === 7) return stepSeven(config, app);
   if (config.step === 8) return stepEight(config, app);
+  if (config.step === 9) return stepNine(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }
