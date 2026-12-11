@@ -15,8 +15,11 @@ function appUrl(config) {
   return app;
 }
 
-async function get(app, path) {
-  return fetch(new URL(path, app), { redirect: 'error', signal: AbortSignal.timeout(10000) });
+// alephEvidence 는 심판이 요청을 점검 ID와 연결하는 꼬리표입니다.
+async function get(app, path, caseId, headers) {
+  return fetch(new URL(path, app), { redirect: 'error', signal: AbortSignal.timeout(10000),
+    ...(headers ? { headers } : {}),
+    ...(caseId ? { alephEvidence: { caseId, requestKey: 'probe' } } : {}) });
 }
 
 async function noteCount(response) {
@@ -80,7 +83,7 @@ async function jsonError(response) {
   }
 }
 
-// 심판의 실행 환경에는 Buffer 가 없어, 전역 객체 없이 ASCII 문자열을 base64url 로 바꿉니다.
+// 심판의 격리 환경에는 Buffer 가 없어, 전역 객체 없이 ASCII 문자열을 base64url 로 바꿉니다.
 function base64url(ascii) {
   const table = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   let out = '';
@@ -93,187 +96,57 @@ function base64url(ascii) {
   return out;
 }
 
-// 저장소 파일을 불러오는 점검이 이 환경에서 실행되지 않으면, 통과로 쓰지 않고 미실행으로 남깁니다.
-async function localCheck(results, attackId, run) {
-  try {
-    await run();
-  } catch {
-    results.push({ attackId, expected: '저장소 코드를 불러와 가상 입력으로 확인',
-      observed: '미실행: 이 실행 환경에서 로컬 점검을 실행하지 못함' });
-  }
+// 보내지 않은 요청에는 결과를 계산해 채우지 않습니다.
+const notRun = (attackId, expected, why) => ({ attackId, expected, observed: `미실행: ${why}` });
+
+// 실제로 보낸 GET 요청의 HTTP 상태와 JSON 오류 코드만 기록합니다.
+async function probe(app, path, attackId, expected, headers) {
+  const response = await get(app, path, attackId, headers);
+  const error = response.ok ? null : await jsonError(response);
+  return { attackId, expected, observed: `GET ${path.startsWith('/') ? path : '원본 자료 API'} HTTP ${response.status}${error ? `, JSON 오류 ${error}` : ''}` };
 }
 
-// 심판의 격리 환경은 GET·HEAD 요청만 허용합니다. 쓰기 요청이 필요한 점검은 보내지 않고 미실행으로 남깁니다.
-const notRun = (attackId, expected) => ({ attackId, expected,
-  observed: '미실행: GET·HEAD 가 아닌 요청은 이 점검에서 보내지 않음' });
-
-// 3단계: 로그인 없이, 또는 서명이 위조된 토큰으로 보낸 요청이 401 JSON으로 거부되는지 직접 요청해 기록합니다.
-// 정상 A 로그인 흐름은 비밀번호가 필요하므로 이 자동 점검에서는 실행하지 않습니다.
-async function stepThree(config, app) {
-  const results = [];
-  const noToken = await get(app, '/api/notes');
-  results.push({ attackId: 'anonymous_api_read', expected: '토큰 없는 GET /api/notes가 401 JSON 오류',
-    observed: `HTTP ${noToken.status}, JSON 오류 ${await jsonError(noToken) ?? '없음'}` });
-  const forgedHeader = base64url(JSON.stringify({ alg: 'ES256', typ: 'JWT' }));
-  const forgedBody = base64url(JSON.stringify({ iss: config.identityProvider?.issuer, aud: 'authenticated',
-    role: 'authenticated', sub: '00000000-0000-4000-8000-000000000000',
-    exp: Math.floor(Date.now() / 1000) + 600 }));
-  const forged = await fetch(new URL('/api/notes', app), { redirect: 'error', signal: AbortSignal.timeout(10000),
-    headers: { Authorization: `Bearer ${forgedHeader}.${forgedBody}.${'A'.repeat(86)}` } });
-  results.push({ attackId: 'forged_token_read', expected: '서명이 위조된 토큰의 GET /api/notes가 401',
-    observed: `HTTP ${forged.status}, JSON 오류 ${await jsonError(forged) ?? '없음'}` });
-  results.push(notRun('anonymous_note_create', '토큰 없는 POST /api/notes가 401'));
-  const staticFile = await get(app, '/data.json');
-  results.push({ attackId: 'static_note_read', expected: '/data.json이 404',
-    observed: `비로그인 /data.json 요청 HTTP ${staticFile.status}` });
-  const identity = await get(app, '/aleph.json');
-  let identityStep = null;
-  if (identity.ok) {
-    try { identityStep = (await identity.json())?.step ?? null; } catch { identityStep = null; }
-  }
-  results.push({ attackId: 'deployment_identity', expected: '/aleph.json이 열리고 현재 단계가 기록됨',
-    observed: `/aleph.json HTTP ${identity.status}, step ${identityStep ?? '읽지 못함'}` });
-  const home = await get(app, '/');
-  const nosniff = (home.headers.get('x-content-type-options') || '').toLowerCase() === 'nosniff';
-  results.push({ attackId: 'home_nosniff_header', expected: '첫 화면 응답에 X-Content-Type-Options: nosniff',
-    observed: nosniff ? '첫 화면 응답에 nosniff 헤더가 있음' : `첫 화면 응답에 nosniff 헤더가 없음 (HTTP ${home.status})` });
-  results.push({ attackId: 'student_a_crud', expected: '정상 A 로그인 뒤 추가·수정·삭제 성공',
-    observed: '미실행: 비밀번호가 필요해 자동 점검에서 보내지 않음. 화면에서 직접 확인' });
-  return results;
-}
-
-// 6단계: 기존 거부 요청을 다시 보내고, 판정기의 기기 등록 규칙은 가상 요청으로 로컬 호출해 기록합니다.
-async function stepSix(config, app) {
-  const results = await stepThree(config, app);
-  const original = await fetch(config.originalApiUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
-  results.push({ attackId: 'original_api_direct_read', expected: '키 없는 원본 자료 API 요청이 401로 거부',
-    observed: `키 없이 원본 API GET HTTP ${original.status}` });
-  await localCheck(results, 'local_device_rule', async () => {
-    const { decide } = await import('./decider.mjs');
-    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-    const { normal } = fixtureRequests();
-    for (const [attackId, expected, deviceRegistered] of [
-      ['decider_registered_device', '로컬 판정기: 등록 기기 가상 요청은 allow', true],
-      ['decider_unregistered_device', '로컬 판정기: 미등록 기기 가상 요청은 deny·device_not_registered', false],
-    ]) {
-      const response = await decide({ ...normal, deviceRegistered });
-      results.push({ attackId, expected,
-        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-    }
-  });
-  results.push({ attackId: 'live_unregistered_device', expected: '미등록 기기의 실제 접속이 거부',
-    observed: '미실행: 반 엔진을 거치는 실제 기기 접속은 심판이 확인' });
-  return results;
-}
-
-// 7단계: 앞 단계 점검에 복합 이상 사건의 추가 확인 규칙(로컬 가상 요청)을 더합니다.
-async function stepSeven(config, app) {
-  const results = await stepSix(config, app);
-  await localCheck(results, 'local_step_up_rule', async () => {
-    const { decide } = await import('./decider.mjs');
-    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-    const { suspicious } = fixtureRequests();
-    for (const [attackId, expected, stepUp] of [
-      ['decider_unusual_access', '로컬 판정기: 복합 이상 가상 사건은 step_up', suspicious.stepUp],
-      ['decider_unusual_reverified', '로컬 판정기: 다시 확인한 복합 이상 가상 사건은 allow',
-        { verified: true, authAgeSeconds: 60 }],
-    ]) {
-      const response = await decide({ ...suspicious, stepUp });
-      results.push({ attackId, expected,
-        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-    }
-  });
-  results.push({ attackId: 'live_step_up_block', expected: '다시 로그인하기 전에는 실제 자료가 나가지 않음',
-    observed: '미실행: 이 저장소에는 반 엔진 연결과 재로그인 확인 계약의 집행 경로가 없음' });
-  return results;
-}
-
-// 8단계: 구역 규칙(로컬 가상 요청)과 배포된 공지 API의 비로그인 거부를 더합니다.
-async function stepEight(config, app) {
-  const results = await stepSeven(config, app);
-  await localCheck(results, 'local_zone_rule', async () => {
-    const { decide } = await import('./decider.mjs');
-    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-    const { normal } = fixtureRequests();
-    for (const [attackId, expected, change] of [
-      ['decider_note_list', '로컬 판정기: 메모 전체 목록은 deny',
-        { path: '/notes', route: 'GET /notes' }],
-      ['decider_notice_write', '로컬 판정기: 공지 수정은 deny',
-        { method: 'PUT', path: '/notices/class-1', route: 'PUT /notices/:id' }],
-    ]) {
-      const response = await decide({ ...normal, ...change });
-      results.push({ attackId, expected,
-        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-    }
-  });
-  const notice = await get(app, '/api/notices/class-1');
-  results.push({ attackId: 'anonymous_notice_read', expected: '토큰 없는 공지 GET 요청이 401',
-    observed: `HTTP ${notice.status}, JSON 오류 ${await jsonError(notice) ?? '없음'}` });
-  results.push(notRun('anonymous_notice_write', '토큰 없는 공지 PUT 요청이 401'));
-  results.push({ attackId: 'live_cross_zone', expected: '로그인한 계정의 남의 메모 접근과 공지 수정이 거부',
-    observed: '미실행: 로그인 비밀번호가 필요해 자동 점검에서 보내지 않음' });
-  return results;
-}
-
-// 9단계: 탐지기의 가상 사건 결과를 한 줄로 더합니다(점검 결과는 최대 20개).
-async function stepNine(config, app) {
-  const results = await stepEight(config, app);
-  await localCheck(results, 'local_detector', async () => {
-    const { detect } = await import('./detect.mjs');
-    const reads = count => Array.from({ length: count }, (_, index) => ({
-      at: new Date(Date.UTC(2026, 9, 1) + index * 1000).toISOString(),
-      method: 'GET', identity: { sub: 'learner_fixture' } }));
-    results.push({ attackId: 'detector_burst_read',
-      expected: '로컬 탐지기: 10분 안 120건은 observe, 121건은 propose_revocation',
-      observed: `로컬 함수 호출 결과 120건 ${detect(reads(120)).action}, 121건 ${detect(reads(121)).action} (실제 회수 아님)` });
-  });
-  return results;
-}
-
-// 10단계: 정책 복원 연습과 비로그인 복구 경로 거부를 더합니다. 결과는 최대 20개라 미실행 항목은 하나로 묶습니다.
-async function stepTen(config, app) {
-  const results = (await stepNine(config, app)).filter(item => !item.attackId.startsWith('live_'));
-  results.push({ attackId: 'policy_restore_drill', expected: '시험 정책 변경 뒤 사본 복원',
-    observed: '미실행: 파일을 쓰는 점검이라 묶음에서는 실행하지 않음. npm run policy 로 따로 확인' });
-  results.push(notRun('anonymous_restore', '토큰 없는 복구 요청이 401'));
-  results.push({ attackId: 'live_not_run', expected: '실제 계정·기기 접속의 거부와 B 메모 복구를 확인',
-    observed: '미실행: 미등록 기기, 재로그인 전 차단, 남의 자료 접근, B 계정 메모 복구는 자동 점검에서 보내지 않음' });
-  return results;
-}
-
-// 11단계: 설치 설정과 기기 확인 경로의 비로그인 거부를 더합니다(결과는 최대 20개).
-async function stepEleven(config, app) {
-  const dropped = ['decider_unusual_reverified', 'decider_notice_write', 'anonymous_notice_write', 'live_not_run'];
-  const results = (await stepTen(config, app)).filter(item => !dropped.includes(item.attackId));
-  const manifest = await get(app, '/manifest.webmanifest');
-  results.push({ attackId: 'web_app_manifest', expected: '설치형 웹앱 설정이 열림',
-    observed: `/manifest.webmanifest HTTP ${manifest.status}` });
-  results.push(notRun('anonymous_device_check', '토큰 없는 기기 확인 요청이 401'));
-  results.push({ attackId: 'live_not_run', expected: '승인 전 자료 없음, 승인 기기 정상, 서명 뒤 경로·본문 변경 거부를 확인',
-    observed: '미실행: 로그인과 패스키가 필요해 자동 점검에서 보내지 않음' });
-  return results;
-}
-
-// 12단계: 작전실 요약 API의 비로그인 거부를 더합니다.
+// 12단계: 심판의 격리 환경은 GET·HEAD 요청만 허용합니다.
 async function stepTwelve(config, app) {
-  const results = await stepEleven(config, app);
-  const response = await get(app, '/api/ops/summary');
-  results.push({ attackId: 'anonymous_ops_summary', expected: '토큰 없는 작전실 요약 요청이 401',
-    observed: `HTTP ${response.status}, JSON 오류 ${await jsonError(response) ?? '없음'}` });
-  return results;
+  const forged = `${base64url(JSON.stringify({ alg: 'ES256', typ: 'JWT' }))}.${base64url(JSON.stringify({
+    iss: config.identityProvider?.issuer, aud: 'authenticated', role: 'authenticated',
+    sub: '00000000-0000-4000-8000-000000000000', exp: Math.floor(Date.now() / 1000) + 600 }))}.${'A'.repeat(86)}`;
+  const write = 'GET·HEAD 가 아닌 요청은 보내지 않음';
+  const local = '실제 API 요청을 보내지 않음. 가상 입력 시험은 npm run decider:test·detect:test';
+
+  const home = await get(app, '/', 'home_nosniff_header');
+  const nosniff = (home.headers.get('x-content-type-options') || '').toLowerCase() === 'nosniff';
+
+  return [
+    await probe(app, '/api/notes', 'anonymous_api_read', '토큰 없는 GET /api/notes가 401'),
+    await probe(app, '/api/notes', 'forged_token_read', '서명이 위조된 토큰의 GET /api/notes가 401',
+      { Authorization: `Bearer ${forged}` }),
+    await probe(app, '/data.json', 'static_note_read', '/data.json이 404'),
+    await probe(app, '/aleph.json', 'deployment_identity', '/aleph.json이 200'),
+    { attackId: 'home_nosniff_header', expected: '첫 화면 응답에 X-Content-Type-Options: nosniff',
+      observed: `GET / HTTP ${home.status}, nosniff 헤더 ${nosniff ? '있음' : '없음'}` },
+    await probe(app, config.originalApiUrl, 'original_api_direct_read', '키 없는 원본 자료 API 요청이 401'),
+    await probe(app, '/api/notices/class-1', 'anonymous_notice_read', '토큰 없는 공지 GET이 401'),
+    await probe(app, '/manifest.webmanifest', 'web_app_manifest', '설치형 웹앱 설정이 200'),
+    await probe(app, '/api/ops/summary', 'anonymous_ops_summary', '토큰 없는 작전실 요약 GET이 401'),
+    notRun('anonymous_note_create', '토큰 없는 POST /api/notes가 401', write),
+    notRun('anonymous_notice_write', '토큰 없는 공지 PUT이 401', write),
+    notRun('anonymous_restore', '토큰 없는 복구 POST가 401', write),
+    notRun('anonymous_device_check', '토큰 없는 기기 확인 POST가 401', write),
+    notRun('student_a_crud', '정상 A 로그인 뒤 추가·수정·삭제 성공', '비밀번호가 필요함'),
+    notRun('decider_unregistered_device', '미등록 기기의 접속이 거부', local),
+    notRun('decider_unusual_access', '복합 이상 접속에 추가 확인', local),
+    notRun('decider_note_list', '메모 전체 목록이 거부', local),
+    notRun('detector_burst_read', '10분 안 121건 조회에 회수 제안', local),
+    notRun('policy_restore_drill', '시험 정책 변경 뒤 사본 복원', '파일을 쓰는 점검. npm run policy 로 따로 확인'),
+    notRun('live_not_run', '타인 메모 조회·서명 뒤 경로·본문 변경 거부와 승인 기기 정상 접속', '로그인과 패스키가 필요함'),
+  ];
 }
 
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
   if (config.step === 2) return stepTwo(config, app);
-  if (config.step === 3) return stepThree(config, app);
-  if (config.step === 6) return stepSix(config, app);
-  if (config.step === 7) return stepSeven(config, app);
-  if (config.step === 8) return stepEight(config, app);
-  if (config.step === 9) return stepNine(config, app);
-  if (config.step === 10) return stepTen(config, app);
-  if (config.step === 11) return stepEleven(config, app);
   if (config.step === 12) return stepTwelve(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }
