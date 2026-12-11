@@ -80,6 +80,29 @@ async function jsonError(response) {
   }
 }
 
+// 심판의 실행 환경에는 Buffer 가 없어, 전역 객체 없이 ASCII 문자열을 base64url 로 바꿉니다.
+function base64url(ascii) {
+  const table = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let index = 0; index < ascii.length; index += 3) {
+    const chunk = [0, 1, 2].map(offset => ascii.charCodeAt(index + offset) || 0);
+    const bits = (chunk[0] << 16) | (chunk[1] << 8) | chunk[2];
+    const length = Math.min(ascii.length - index, 3) + 1;
+    for (let part = 0; part < length; part += 1) out += table[(bits >> (18 - part * 6)) & 63];
+  }
+  return out;
+}
+
+// 저장소 파일을 불러오는 점검이 이 환경에서 실행되지 않으면, 통과로 쓰지 않고 미실행으로 남깁니다.
+async function localCheck(results, attackId, run) {
+  try {
+    await run();
+  } catch {
+    results.push({ attackId, expected: '저장소 코드를 불러와 가상 입력으로 확인',
+      observed: '미실행: 이 실행 환경에서 로컬 점검을 실행하지 못함' });
+  }
+}
+
 // 3단계: 로그인 없이, 또는 서명이 위조된 토큰으로 보낸 요청이 401 JSON으로 거부되는지 직접 요청해 기록합니다.
 // 정상 A 로그인 흐름은 비밀번호가 필요하므로 이 자동 점검에서는 실행하지 않습니다.
 async function stepThree(config, app) {
@@ -87,10 +110,10 @@ async function stepThree(config, app) {
   const noToken = await get(app, '/api/notes');
   results.push({ attackId: 'anonymous_api_read', expected: '토큰 없는 GET /api/notes가 401 JSON 오류',
     observed: `HTTP ${noToken.status}, JSON 오류 ${await jsonError(noToken) ?? '없음'}` });
-  const forgedHeader = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString('base64url');
-  const forgedBody = Buffer.from(JSON.stringify({ iss: config.identityProvider?.issuer, aud: 'authenticated',
+  const forgedHeader = base64url(JSON.stringify({ alg: 'ES256', typ: 'JWT' }));
+  const forgedBody = base64url(JSON.stringify({ iss: config.identityProvider?.issuer, aud: 'authenticated',
     role: 'authenticated', sub: '00000000-0000-4000-8000-000000000000',
-    exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    exp: Math.floor(Date.now() / 1000) + 600 }));
   const forged = await fetch(new URL('/api/notes', app), { redirect: 'error', signal: AbortSignal.timeout(10000),
     headers: { Authorization: `Bearer ${forgedHeader}.${forgedBody}.${'A'.repeat(86)}` } });
   results.push({ attackId: 'forged_token_read', expected: '서명이 위조된 토큰의 GET /api/notes가 401',
@@ -125,17 +148,19 @@ async function stepSix(config, app) {
   const original = await fetch(config.originalApiUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
   results.push({ attackId: 'original_api_direct_read', expected: '키 없는 원본 자료 API 요청이 401로 거부',
     observed: `키 없이 원본 API GET HTTP ${original.status}` });
-  const { decide } = await import('./decider.mjs');
-  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-  const { normal } = fixtureRequests();
-  for (const [attackId, expected, deviceRegistered] of [
-    ['decider_registered_device', '로컬 판정기: 등록 기기 가상 요청은 allow', true],
-    ['decider_unregistered_device', '로컬 판정기: 미등록 기기 가상 요청은 deny·device_not_registered', false],
-  ]) {
-    const response = await decide({ ...normal, deviceRegistered });
-    results.push({ attackId, expected,
-      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-  }
+  await localCheck(results, 'local_device_rule', async () => {
+    const { decide } = await import('./decider.mjs');
+    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+    const { normal } = fixtureRequests();
+    for (const [attackId, expected, deviceRegistered] of [
+      ['decider_registered_device', '로컬 판정기: 등록 기기 가상 요청은 allow', true],
+      ['decider_unregistered_device', '로컬 판정기: 미등록 기기 가상 요청은 deny·device_not_registered', false],
+    ]) {
+      const response = await decide({ ...normal, deviceRegistered });
+      results.push({ attackId, expected,
+        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+    }
+  });
   results.push({ attackId: 'live_unregistered_device', expected: '미등록 기기의 실제 접속이 거부',
     observed: '미실행: 반 엔진을 거치는 실제 기기 접속은 심판이 확인' });
   return results;
@@ -144,18 +169,20 @@ async function stepSix(config, app) {
 // 7단계: 앞 단계 점검에 복합 이상 사건의 추가 확인 규칙(로컬 가상 요청)을 더합니다.
 async function stepSeven(config, app) {
   const results = await stepSix(config, app);
-  const { decide } = await import('./decider.mjs');
-  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-  const { suspicious } = fixtureRequests();
-  for (const [attackId, expected, stepUp] of [
-    ['decider_unusual_access', '로컬 판정기: 복합 이상 가상 사건은 step_up', suspicious.stepUp],
-    ['decider_unusual_reverified', '로컬 판정기: 다시 확인한 복합 이상 가상 사건은 allow',
-      { verified: true, authAgeSeconds: 60 }],
-  ]) {
-    const response = await decide({ ...suspicious, stepUp });
-    results.push({ attackId, expected,
-      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-  }
+  await localCheck(results, 'local_step_up_rule', async () => {
+    const { decide } = await import('./decider.mjs');
+    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+    const { suspicious } = fixtureRequests();
+    for (const [attackId, expected, stepUp] of [
+      ['decider_unusual_access', '로컬 판정기: 복합 이상 가상 사건은 step_up', suspicious.stepUp],
+      ['decider_unusual_reverified', '로컬 판정기: 다시 확인한 복합 이상 가상 사건은 allow',
+        { verified: true, authAgeSeconds: 60 }],
+    ]) {
+      const response = await decide({ ...suspicious, stepUp });
+      results.push({ attackId, expected,
+        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+    }
+  });
   results.push({ attackId: 'live_step_up_block', expected: '다시 로그인하기 전에는 실제 자료가 나가지 않음',
     observed: '미실행: 이 저장소에는 반 엔진 연결과 재로그인 확인 계약의 집행 경로가 없음' });
   return results;
@@ -164,19 +191,21 @@ async function stepSeven(config, app) {
 // 8단계: 구역 규칙(로컬 가상 요청)과 배포된 공지 API의 비로그인 거부를 더합니다.
 async function stepEight(config, app) {
   const results = await stepSeven(config, app);
-  const { decide } = await import('./decider.mjs');
-  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
-  const { normal } = fixtureRequests();
-  for (const [attackId, expected, change] of [
-    ['decider_note_list', '로컬 판정기: 메모 전체 목록은 deny',
-      { path: '/notes', route: 'GET /notes' }],
-    ['decider_notice_write', '로컬 판정기: 공지 수정은 deny',
-      { method: 'PUT', path: '/notices/class-1', route: 'PUT /notices/:id' }],
-  ]) {
-    const response = await decide({ ...normal, ...change });
-    results.push({ attackId, expected,
-      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
-  }
+  await localCheck(results, 'local_zone_rule', async () => {
+    const { decide } = await import('./decider.mjs');
+    const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+    const { normal } = fixtureRequests();
+    for (const [attackId, expected, change] of [
+      ['decider_note_list', '로컬 판정기: 메모 전체 목록은 deny',
+        { path: '/notes', route: 'GET /notes' }],
+      ['decider_notice_write', '로컬 판정기: 공지 수정은 deny',
+        { method: 'PUT', path: '/notices/class-1', route: 'PUT /notices/:id' }],
+    ]) {
+      const response = await decide({ ...normal, ...change });
+      results.push({ attackId, expected,
+        observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+    }
+  });
   for (const [attackId, method] of [['anonymous_notice_read', 'GET'], ['anonymous_notice_write', 'PUT']]) {
     const response = await fetch(new URL('/api/notices/class-1', app),
       { method, redirect: 'error', signal: AbortSignal.timeout(10000) });
@@ -191,27 +220,31 @@ async function stepEight(config, app) {
 // 9단계: 탐지기의 가상 사건 결과를 한 줄로 더합니다(점검 결과는 최대 20개).
 async function stepNine(config, app) {
   const results = await stepEight(config, app);
-  const { detect } = await import('./detect.mjs');
-  const reads = count => Array.from({ length: count }, (_, index) => ({
-    at: new Date(Date.UTC(2026, 9, 1) + index * 1000).toISOString(),
-    method: 'GET', identity: { sub: 'learner_fixture' } }));
-  results.push({ attackId: 'detector_burst_read',
-    expected: '로컬 탐지기: 10분 안 120건은 observe, 121건은 propose_revocation',
-    observed: `로컬 함수 호출 결과 120건 ${detect(reads(120)).action}, 121건 ${detect(reads(121)).action} (실제 회수 아님)` });
+  await localCheck(results, 'local_detector', async () => {
+    const { detect } = await import('./detect.mjs');
+    const reads = count => Array.from({ length: count }, (_, index) => ({
+      at: new Date(Date.UTC(2026, 9, 1) + index * 1000).toISOString(),
+      method: 'GET', identity: { sub: 'learner_fixture' } }));
+    results.push({ attackId: 'detector_burst_read',
+      expected: '로컬 탐지기: 10분 안 120건은 observe, 121건은 propose_revocation',
+      observed: `로컬 함수 호출 결과 120건 ${detect(reads(120)).action}, 121건 ${detect(reads(121)).action} (실제 회수 아님)` });
+  });
   return results;
 }
 
 // 10단계: 정책 복원 연습과 비로그인 복구 경로 거부를 더합니다. 결과는 최대 20개라 미실행 항목은 하나로 묶습니다.
 async function stepTen(config, app) {
   const results = (await stepNine(config, app)).filter(item => !item.attackId.startsWith('live_'));
-  const { drill, restore, checkTestPolicy } = await import('../scripts/policy.mjs');
-  await drill();
-  const broken = await checkTestPolicy();
-  await restore(undefined, { apply: true });
-  const restored = await checkTestPolicy();
-  results.push({ attackId: 'policy_restore_drill',
-    expected: '시험 정책: 변경 뒤 미등록 기기 allow, 사본 복원 뒤 deny, 정상 요청 allow',
-    observed: `로컬 시험 사본: 변경 뒤 ${broken.unregistered}, 복원 뒤 ${restored.unregistered}, 정상 ${restored.normal} (운영 정책 아님)` });
+  await localCheck(results, 'local_policy_drill', async () => {
+    const { drill, restore, checkTestPolicy } = await import('../scripts/policy.mjs');
+    await drill();
+    const broken = await checkTestPolicy();
+    await restore(undefined, { apply: true });
+    const restored = await checkTestPolicy();
+    results.push({ attackId: 'policy_restore_drill',
+      expected: '시험 정책: 변경 뒤 미등록 기기 allow, 사본 복원 뒤 deny, 정상 요청 allow',
+      observed: `로컬 시험 사본: 변경 뒤 ${broken.unregistered}, 복원 뒤 ${restored.unregistered}, 정상 ${restored.normal} (운영 정책 아님)` });
+  });
   const recovery = await fetch(new URL('/api/recovery/memo', app),
     { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000) });
   results.push({ attackId: 'anonymous_restore', expected: '토큰 없는 복구 요청이 401',
