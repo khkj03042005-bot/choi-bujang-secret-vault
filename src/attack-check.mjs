@@ -103,6 +103,10 @@ async function localCheck(results, attackId, run) {
   }
 }
 
+// 심판의 격리 환경은 GET·HEAD 요청만 허용합니다. 쓰기 요청이 필요한 점검은 보내지 않고 미실행으로 남깁니다.
+const notRun = (attackId, expected) => ({ attackId, expected,
+  observed: '미실행: GET·HEAD 가 아닌 요청은 이 점검에서 보내지 않음' });
+
 // 3단계: 로그인 없이, 또는 서명이 위조된 토큰으로 보낸 요청이 401 JSON으로 거부되는지 직접 요청해 기록합니다.
 // 정상 A 로그인 흐름은 비밀번호가 필요하므로 이 자동 점검에서는 실행하지 않습니다.
 async function stepThree(config, app) {
@@ -118,11 +122,7 @@ async function stepThree(config, app) {
     headers: { Authorization: `Bearer ${forgedHeader}.${forgedBody}.${'A'.repeat(86)}` } });
   results.push({ attackId: 'forged_token_read', expected: '서명이 위조된 토큰의 GET /api/notes가 401',
     observed: `HTTP ${forged.status}, JSON 오류 ${await jsonError(forged) ?? '없음'}` });
-  const create = await fetch(new URL('/api/notes', app), { method: 'POST', redirect: 'error',
-    signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: '점검', body: '점검' }) });
-  results.push({ attackId: 'anonymous_note_create', expected: '토큰 없는 POST /api/notes가 401',
-    observed: `HTTP ${create.status}, JSON 오류 ${await jsonError(create) ?? '없음'}` });
+  results.push(notRun('anonymous_note_create', '토큰 없는 POST /api/notes가 401'));
   const staticFile = await get(app, '/data.json');
   results.push({ attackId: 'static_note_read', expected: '/data.json이 404',
     observed: `비로그인 /data.json 요청 HTTP ${staticFile.status}` });
@@ -206,12 +206,10 @@ async function stepEight(config, app) {
         observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
     }
   });
-  for (const [attackId, method] of [['anonymous_notice_read', 'GET'], ['anonymous_notice_write', 'PUT']]) {
-    const response = await fetch(new URL('/api/notices/class-1', app),
-      { method, redirect: 'error', signal: AbortSignal.timeout(10000) });
-    results.push({ attackId, expected: `토큰 없는 공지 ${method} 요청이 401`,
-      observed: `HTTP ${response.status}, JSON 오류 ${await jsonError(response) ?? '없음'}` });
-  }
+  const notice = await get(app, '/api/notices/class-1');
+  results.push({ attackId: 'anonymous_notice_read', expected: '토큰 없는 공지 GET 요청이 401',
+    observed: `HTTP ${notice.status}, JSON 오류 ${await jsonError(notice) ?? '없음'}` });
+  results.push(notRun('anonymous_notice_write', '토큰 없는 공지 PUT 요청이 401'));
   results.push({ attackId: 'live_cross_zone', expected: '로그인한 계정의 남의 메모 접근과 공지 수정이 거부',
     observed: '미실행: 로그인 비밀번호가 필요해 자동 점검에서 보내지 않음' });
   return results;
@@ -235,20 +233,9 @@ async function stepNine(config, app) {
 // 10단계: 정책 복원 연습과 비로그인 복구 경로 거부를 더합니다. 결과는 최대 20개라 미실행 항목은 하나로 묶습니다.
 async function stepTen(config, app) {
   const results = (await stepNine(config, app)).filter(item => !item.attackId.startsWith('live_'));
-  await localCheck(results, 'local_policy_drill', async () => {
-    const { drill, restore, checkTestPolicy } = await import('../scripts/policy.mjs');
-    await drill();
-    const broken = await checkTestPolicy();
-    await restore(undefined, { apply: true });
-    const restored = await checkTestPolicy();
-    results.push({ attackId: 'policy_restore_drill',
-      expected: '시험 정책: 변경 뒤 미등록 기기 allow, 사본 복원 뒤 deny, 정상 요청 allow',
-      observed: `로컬 시험 사본: 변경 뒤 ${broken.unregistered}, 복원 뒤 ${restored.unregistered}, 정상 ${restored.normal} (운영 정책 아님)` });
-  });
-  const recovery = await fetch(new URL('/api/recovery/memo', app),
-    { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000) });
-  results.push({ attackId: 'anonymous_restore', expected: '토큰 없는 복구 요청이 401',
-    observed: `HTTP ${recovery.status}, JSON 오류 ${await jsonError(recovery) ?? '없음'}` });
+  results.push({ attackId: 'policy_restore_drill', expected: '시험 정책 변경 뒤 사본 복원',
+    observed: '미실행: 파일을 쓰는 점검이라 묶음에서는 실행하지 않음. npm run policy 로 따로 확인' });
+  results.push(notRun('anonymous_restore', '토큰 없는 복구 요청이 401'));
   results.push({ attackId: 'live_not_run', expected: '실제 계정·기기 접속의 거부와 B 메모 복구를 확인',
     observed: '미실행: 미등록 기기, 재로그인 전 차단, 남의 자료 접근, B 계정 메모 복구는 자동 점검에서 보내지 않음' });
   return results;
@@ -261,10 +248,7 @@ async function stepEleven(config, app) {
   const manifest = await get(app, '/manifest.webmanifest');
   results.push({ attackId: 'web_app_manifest', expected: '설치형 웹앱 설정이 열림',
     observed: `/manifest.webmanifest HTTP ${manifest.status}` });
-  const device = await fetch(new URL('/api/device/assert-options', app),
-    { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000) });
-  results.push({ attackId: 'anonymous_device_check', expected: '토큰 없는 기기 확인 요청이 401',
-    observed: `HTTP ${device.status}, JSON 오류 ${await jsonError(device) ?? '없음'}` });
+  results.push(notRun('anonymous_device_check', '토큰 없는 기기 확인 요청이 401'));
   results.push({ attackId: 'live_not_run', expected: '승인 전 자료 없음, 승인 기기 정상, 서명 뒤 경로·본문 변경 거부를 확인',
     observed: '미실행: 로그인과 패스키가 필요해 자동 점검에서 보내지 않음' });
   return results;
