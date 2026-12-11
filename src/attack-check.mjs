@@ -161,6 +161,33 @@ async function stepSeven(config, app) {
   return results;
 }
 
+// 8단계: 구역 규칙(로컬 가상 요청)과 배포된 공지 API의 비로그인 거부를 더합니다.
+async function stepEight(config, app) {
+  const results = await stepSeven(config, app);
+  const { decide } = await import('./decider.mjs');
+  const { fixtureRequests } = await import('../scripts/fixture-7.mjs');
+  const { normal } = fixtureRequests();
+  for (const [attackId, expected, change] of [
+    ['decider_note_list', '로컬 판정기: 메모 전체 목록은 deny',
+      { path: '/notes', route: 'GET /notes' }],
+    ['decider_notice_write', '로컬 판정기: 공지 수정은 deny',
+      { method: 'PUT', path: '/notices/class-1', route: 'PUT /notices/:id' }],
+  ]) {
+    const response = await decide({ ...normal, ...change });
+    results.push({ attackId, expected,
+      observed: `로컬 함수 호출 결과 ${response.decision}·${response.reasonCode} (실제 접속 아님)` });
+  }
+  for (const [attackId, method] of [['anonymous_notice_read', 'GET'], ['anonymous_notice_write', 'PUT']]) {
+    const response = await fetch(new URL('/api/notices/class-1', app),
+      { method, redirect: 'error', signal: AbortSignal.timeout(10000) });
+    results.push({ attackId, expected: `토큰 없는 공지 ${method} 요청이 401`,
+      observed: `HTTP ${response.status}, JSON 오류 ${await jsonError(response) ?? '없음'}` });
+  }
+  results.push({ attackId: 'live_cross_zone', expected: '로그인한 계정의 남의 메모 접근과 공지 수정이 거부',
+    observed: '미실행: 로그인 비밀번호가 필요해 자동 점검에서 보내지 않음' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
@@ -168,5 +195,6 @@ export async function runAttackChecks(config) {
   if (config.step === 3) return stepThree(config, app);
   if (config.step === 6) return stepSix(config, app);
   if (config.step === 7) return stepSeven(config, app);
+  if (config.step === 8) return stepEight(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }

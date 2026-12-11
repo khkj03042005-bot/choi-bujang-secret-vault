@@ -1,4 +1,17 @@
-# BYTE BACK 방어전 · 7단계 「평소와 다른 접속은 다시 확인합니다」
+# BYTE BACK 방어전 · 8단계 「자료마다 갈 수 있는 구역을 나눕니다」
+
+## 8단계에서 더한 것
+
+- 자원: 개인 메모(`/api/notes/:id`, `note:<UUID>`)와 반 공지(`/api/notices/:id`, `notice:class-1`)를 나눴습니다. 공지는 서버 코드에 둔 읽기 전용 가상 자료입니다.
+- 판정기 규칙 `zone_route`: 메모는 ID 하나의 GET·PUT·DELETE, 공지는 ID 하나의 GET만 허용합니다. 전체 목록, 메모 생성, 공지 쓰기, 강사 자료, 알 수 없는 경로는 `deny`·`route_not_allowed`입니다. `aleph.config.json`의 `allowedRoutes`도 같은 네 경로만 적었습니다.
+- 자료 API: 메모는 저장된 `owner_id`가 확인된 사용자와 같을 때만 다룹니다(남의 메모 404). 공지 쓰기는 403 `NOTICE_READ_ONLY`입니다. 요청 본문의 role은 읽지 않으며 거부 사유는 서버 로그에 남깁니다.
+- 웹 화면의 목록(`GET /api/notes`, 본인 것만)과 추가(`POST /api/notes`)는 그대로 작동합니다. 화면의 API는 판정기를 부르지 않습니다.
+- 없는 것: 강사 계정과 공지 관리(수정) 경로.
+- 확인: `npm run decider:test`(통과 4줄). 배포 주소에서 로그인 없이 `/api/notices/class-1`을 열면 401이어야 합니다.
+
+---
+
+# 7단계 「평소와 다른 접속은 다시 확인합니다」
 
 ## 7단계에서 더한 것
 

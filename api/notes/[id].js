@@ -1,6 +1,13 @@
 // 4단계: GET·PUT·DELETE /api/notes/:id — 본인 메모만 허용합니다.
 // 남의 메모는 존재 여부도 알리지 않도록 없는 메모와 똑같이 404로 답합니다.
+import { logDenied } from '../../lib/notices.mjs';
 import { database, dbFailed, isUuid, noteInput, requireUser, sendJson, toNote } from '../../lib/server.mjs';
+
+// 남의 메모와 없는 메모를 구별해 알려 주지 않고, 서버 기록에만 거부 사유를 남깁니다.
+function notOwned(request, response, id) {
+  logDenied('not_owner_or_missing', request.method, `note:${id}`);
+  sendJson(response, 404, { error: 'NOT_FOUND' });
+}
 
 export default async function handler(request, response) {
   if (!['GET', 'PUT', 'DELETE'].includes(request.method)) {
@@ -21,7 +28,7 @@ export default async function handler(request, response) {
     const { data, error } = await db.from('notes')
       .select('uid, title, content').eq('uid', id).eq('owner_id', user.userId).maybeSingle();
     if (error) { dbFailed(response, '한 건 조회', error); return; }
-    if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
+    if (!data) { notOwned(request, response, id); return; }
     sendJson(response, 200, toNote(data));
     return;
   }
@@ -35,7 +42,7 @@ export default async function handler(request, response) {
       .eq('uid', id).eq('owner_id', user.userId)
       .select('uid, title, content').maybeSingle();
     if (error) { dbFailed(response, '수정', error); return; }
-    if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
+    if (!data) { notOwned(request, response, id); return; }
     sendJson(response, 200, toNote(data));
     return;
   }
@@ -43,6 +50,6 @@ export default async function handler(request, response) {
   const { data, error } = await db.from('notes').delete()
     .eq('uid', id).eq('owner_id', user.userId).select('uid').maybeSingle();
   if (error) { dbFailed(response, '삭제', error); return; }
-  if (!data) { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
+  if (!data) { notOwned(request, response, id); return; }
   sendJson(response, 200, { id, deleted: true });
 }
