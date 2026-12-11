@@ -221,6 +221,22 @@ async function stepTen(config, app) {
   return results;
 }
 
+// 11단계: 설치 설정과 기기 확인 경로의 비로그인 거부를 더합니다(결과는 최대 20개).
+async function stepEleven(config, app) {
+  const dropped = ['decider_unusual_reverified', 'decider_notice_write', 'anonymous_notice_write', 'live_not_run'];
+  const results = (await stepTen(config, app)).filter(item => !dropped.includes(item.attackId));
+  const manifest = await get(app, '/manifest.webmanifest');
+  results.push({ attackId: 'web_app_manifest', expected: '설치형 웹앱 설정이 열림',
+    observed: `/manifest.webmanifest HTTP ${manifest.status}` });
+  const device = await fetch(new URL('/api/device/assert-options', app),
+    { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000) });
+  results.push({ attackId: 'anonymous_device_check', expected: '토큰 없는 기기 확인 요청이 401',
+    observed: `HTTP ${device.status}, JSON 오류 ${await jsonError(device) ?? '없음'}` });
+  results.push({ attackId: 'live_not_run', expected: '승인 전 자료 없음, 승인 기기 정상, 서명 뒤 경로·본문 변경 거부를 확인',
+    observed: '미실행: 로그인과 패스키가 필요해 자동 점검에서 보내지 않음' });
+  return results;
+}
+
 export async function runAttackChecks(config) {
   const app = appUrl(config);
   if (config.step === 1) return stepOne(config, app);
@@ -231,5 +247,6 @@ export async function runAttackChecks(config) {
   if (config.step === 8) return stepEight(config, app);
   if (config.step === 9) return stepNine(config, app);
   if (config.step === 10) return stepTen(config, app);
+  if (config.step === 11) return stepEleven(config, app);
   throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
 }

@@ -1,5 +1,5 @@
-// 5단계 화면: 로그인은 서버 함수(/api/auth/login)가 대신 하고, 브라우저에는 공개 키가 없습니다.
-// 받은 접근 토큰은 이 탭의 sessionStorage에만 두고 Authorization 헤더로 서버 API를 부릅니다.
+// 화면: 로그인은 서버 함수(/api/auth/login)가 대신 하고, 승인된 패스키로 기기를 확인한 뒤 자료를 엽니다.
+// 접근 토큰, 기기 접속 증표, 서명 키는 이 화면의 메모리에만 둡니다. 새로 고치면 다시 로그인합니다.
 (() => {
   const $ = selector => document.querySelector(selector);
   const loginView = $('#login-view');
@@ -12,7 +12,12 @@
   const bodyInput = $('#note-body');
   const submit = $('#note-submit');
   const cancel = $('#note-cancel');
-  const STORE = 'vault-session';
+  const deviceView = $('#device-view');
+  const deviceStatus = $('#device-status');
+  const deviceId = $('#device-id');
+  const deviceError = $('#device-error');
+  let account = null;
+  let device = null;
   let editingId = null;
 
   const loginMessages = {
@@ -21,35 +26,96 @@
     over_request_rate_limit: '시도가 너무 많습니다. 잠시 뒤 다시 해 주세요.',
   };
 
-  function readSession() {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(STORE) ?? 'null');
-      if (saved && typeof saved.token === 'string' && Date.now() < saved.expires) return saved;
-    } catch { /* 깨진 값은 지웁니다 */ }
-    sessionStorage.removeItem(STORE);
-    return null;
+  const bytes = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const base64url = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const hex = buffer => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join('');
+
+  // 방법·경로·시각·본문 해시에 서명합니다(lib/device.mjs 와 같은 모양).
+  async function deviceHeaders(path, method, body) {
+    if (!device) return {};
+    const encoder = new TextEncoder();
+    const time = String(Math.floor(Date.now() / 1000));
+    const digest = hex(await crypto.subtle.digest('SHA-256', encoder.encode(body)));
+    const signature = await crypto.subtle.sign('HMAC', device.key,
+      encoder.encode(`${method}\n${path}\n${time}\n${digest}`));
+    return { 'X-Device-Session': device.session, 'X-Device-Time': time,
+      'X-Device-Signature': base64url(signature) };
   }
 
   async function api(path, options = {}) {
-    const session = readSession();
+    if (account && Date.now() >= account.expires) await showState(null, '로그인이 만료되었습니다. 다시 로그인해 주세요.');
+    const method = options.method ?? 'GET';
     const response = await fetch(path, {
       ...options,
       cache: 'no-store',
       headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
+        ...(account ? { Authorization: `Bearer ${account.token}` } : {}),
+        ...(await deviceHeaders(path, method, options.body ?? '')) },
     });
     let data = null;
     try { data = await response.json(); } catch { data = null; }
-    if (response.status === 401 && session) {
-      sessionStorage.removeItem(STORE);
-      await showState(null);
-      loginError.textContent = '로그인이 만료되었습니다. 다시 로그인해 주세요.';
-    }
+    if (response.status === 401 && account) await showState(null, '로그인이 만료되었습니다. 다시 로그인해 주세요.');
     if (!response.ok) {
-      throw new Error(data?.message ?? data?.error ?? `요청 실패 (HTTP ${response.status})`);
+      if (device && String(data?.error).startsWith('DEVICE_')) {
+        showDevice('다시 확인 필요', '기기 확인이 끝났습니다. 다시 확인해 주세요.');
+      }
+      throw Object.assign(new Error(data?.message ?? data?.error ?? `요청 실패 (HTTP ${response.status})`),
+        { code: data?.error, deviceId: data?.deviceId });
     }
     return data;
   }
+
+  function showDevice(status, message = '') {
+    device = null;
+    list.replaceChildren();
+    resetForm();
+    loginView.hidden = true;
+    appView.hidden = true;
+    deviceView.hidden = false;
+    deviceStatus.textContent = status;
+    deviceError.textContent = message;
+  }
+
+  const deviceMessages = {
+    DEVICE_NOT_REGISTERED: '등록한 기기가 없습니다. 먼저 승인을 요청해 주세요.',
+    DEVICE_PROOF_FAILED: '기기 확인에 실패했습니다.',
+    TOO_MANY_DEVICES: '등록한 기기가 너무 많습니다.',
+  };
+
+  function showPending(id) {
+    deviceStatus.textContent = '승인 대기';
+    deviceId.textContent = `기기 ID: ${id}`;
+    deviceError.textContent = '아직 승인 전이라 자료를 보여 주지 않습니다.';
+  }
+
+  async function askDevice(step) {
+    deviceError.textContent = '';
+    try {
+      const options = await api(`/api/device/${step}-options`, { method: 'POST' });
+      const credential = step === 'register'
+        ? await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) })
+        : await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
+      const result = await api(`/api/device/${step}`, { method: 'POST',
+        body: JSON.stringify({ response: credential.toJSON() }) });
+      if (step === 'register') { showPending(result.deviceId); return; }
+      device = { session: result.session, key: await crypto.subtle.importKey('raw',
+        new TextEncoder().encode(result.signKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']) };
+      deviceStatus.textContent = '승인됨';
+      deviceId.textContent = '';
+      deviceView.hidden = true;
+      appView.hidden = false;
+      $('#who').textContent = account.email ?? '로그인 사용자';
+      await loadNotes();
+    } catch (error) {
+      if (error.code === 'DEVICE_PENDING') { showPending(error.deviceId); return; }
+      deviceError.textContent = deviceMessages[error.code] ?? `기기 확인을 마치지 못했습니다: ${error.message}`;
+    }
+  }
+
+  $('#device-open').addEventListener('click', () => askDevice('assert'));
+  $('#device-register').addEventListener('click', () => askDevice('register'));
+  $('#device-logout').addEventListener('click', () => showState(null));
 
   function resetForm() {
     editingId = null;
@@ -109,17 +175,18 @@
     }
   }
 
-  async function showState(session) {
-    const signedIn = Boolean(session);
-    loginView.hidden = signedIn;
-    appView.hidden = !signedIn;
-    if (signedIn) {
-      $('#who').textContent = session.email ?? '로그인 사용자';
-      await loadNotes();
-    } else {
-      list.replaceChildren();
-      resetForm();
-    }
+  async function showState(session, message = '') {
+    account = session;
+    device = null;
+    list.replaceChildren();
+    resetForm();
+    deviceId.textContent = '';
+    appView.hidden = true;
+    loginView.hidden = Boolean(session);
+    deviceView.hidden = !session;
+    deviceStatus.textContent = '확인 전';
+    deviceError.textContent = '';
+    loginError.textContent = message;
   }
 
   $('#login-form').addEventListener('submit', async event => {
@@ -144,18 +211,14 @@
       loginError.textContent = `로그인 실패: ${loginMessages[data?.code] ?? data?.message ?? '다시 시도해 주세요.'}`;
       return;
     }
-    sessionStorage.setItem(STORE, JSON.stringify({
+    await showState({
       token: data.access_token,
       email: data.email,
       expires: Date.now() + (data.expires_in - 10) * 1000,
-    }));
-    await showState(readSession());
+    });
   });
 
-  $('#logout').addEventListener('click', async () => {
-    sessionStorage.removeItem(STORE);
-    await showState(null);
-  });
+  $('#logout').addEventListener('click', () => showState(null));
 
   cancel.addEventListener('click', resetForm);
 
@@ -174,5 +237,8 @@
     } catch (error) { appError.textContent = `저장 실패: ${error.message}`; }
   });
 
-  showState(readSession());
+  // 예전 화면이 남긴 토큰은 지웁니다.
+  sessionStorage.removeItem('vault-session');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  showState(null);
 })();

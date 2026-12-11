@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BYTE BACK | 자료실</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <meta name="theme-color" content="#101a28">
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     body { margin: 0; min-height: 100vh; background: #101a28; color: #ecf4ff; }
@@ -33,10 +36,10 @@
 </head>
 <body>
   <main>
-    <div class="eyebrow">BYTE BACK · 3단계 진짜 로그인</div>
+    <div class="eyebrow">BYTE BACK · 11단계 나만의 접속 앱</div>
     <h1>자료실</h1>
-    <p>메모는 학습용 DB에 있고, 서버가 로그인 토큰을 직접 확인한 뒤에만 돌려줍니다. 모든 기록은 실습용 가상 자료입니다.</p>
-    <div class="notice">남은 허점: 로그인한 사람끼리는 아직 서로의 메모를 id로 열고 고칠 수 있습니다. 4단계에서 소유자 검사로 막습니다.</div>
+    <p>메모는 학습용 DB에 있고, 서버가 로그인과 승인된 기기를 확인한 뒤에만 돌려줍니다. 모든 기록은 실습용 가상 자료입니다.</p>
+    <div class="notice">앱을 설치해도 기기가 확인된 것은 아닙니다. 승인된 패스키로 확인해야 자료가 열립니다.</div>
 
     <section id="login-view" class="panel">
       <h2 style="margin-top:0">로그인</h2>
@@ -48,6 +51,18 @@
         <button type="submit">로그인</button>
       </form>
       <p id="login-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="device-view" class="panel" hidden>
+      <h2 style="margin-top:0">기기 승인</h2>
+      <p>상태: <b id="device-status">확인 전</b></p>
+      <div class="row">
+        <button id="device-open" type="button">이 기기 확인하고 열기</button>
+        <button id="device-register" class="ghost" type="button">이 기기 승인 요청</button>
+        <button id="device-logout" class="ghost" type="button">로그아웃</button>
+      </div>
+      <p id="device-id" class="muted" style="word-break:break-all"></p>
+      <p id="device-error" class="error" role="alert"></p>
     </section>
 
     <section id="app-view" hidden>
