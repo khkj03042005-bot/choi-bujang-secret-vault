@@ -105,10 +105,12 @@ export async function checkTestPolicy(root = ROOT) {
   };
 }
 
-export async function restore(root = ROOT, { apply = false } = {}) {
-  const { files } = await verifiedSnapshot(root);
+// 바꾸기 직전에 사본을 다시 읽어 해시를 검증하고, preview 로 버전과 바뀔 항목을 먼저 보여 줍니다.
+export async function restore(root = ROOT, { apply = false, preview = () => {} } = {}) {
   const report = await differences(root);
+  preview(report);
   if (!apply) return { ...report, applied: [] };
+  const { files } = await verifiedSnapshot(root);
   const applied = [...new Set(report.changes.map(change => change.name))];
   for (const name of applied) await writeFile(join(drillDir(root), name), files[name]);
   await audit(root, `restore: ${applied.join(',') || '바뀐 항목 없음'}`);
@@ -134,8 +136,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else if (command === 'diff') {
       show(await differences());
     } else if (command === 'restore') {
-      const result = await restore(ROOT, { apply: flag === '--apply' });
-      show(result);
+      const result = await restore(ROOT, { apply: flag === '--apply', preview: show });
       if (flag !== '--apply') console.log('아직 바꾸지 않았습니다. 적용: npm run policy -- restore --apply');
       else console.log('복원한 파일:', result.applied.join(', ') || '없음', '\n복원 뒤 판정:', await checkTestPolicy());
     } else {

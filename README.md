@@ -8,12 +8,38 @@
 - `npm run policy -- diff` → 사본과 시험 정책의 차이만 보여 줍니다.
 - `npm run policy -- restore` → 바뀔 항목을 먼저 보여 줍니다. `restore --apply`를 해야 그 항목만 되돌리며 `audit.log`는 지우지 않습니다.
 
+복원 절차:
+
+1. 복원 직전에 `backup/policy/`의 사본을 다시 읽어 `manifest.json`의 SHA-256 해시와 대조합니다.
+2. 사본이 없거나 해시 검증에 실패하면 중단하고 아무것도 바꾸지 않습니다.
+3. `npm run policy -- restore`로 사본의 버전(만든 시각)과 바뀔 항목을 확인합니다.
+4. 확인한 뒤에만 `npm run policy -- restore --apply`로 진행합니다. 이때도 사본을 다시 검증하고, 바꾸기 전에 같은 항목을 보여 줍니다.
+5. 바뀌는 것은 시험 사본뿐이며 실제 운영 정책은 건드리지 않습니다.
+
 ## 메모 한 건 복구
 
 - 대상: 시험 계정 B의 가상 메모(제목 `복구 대상`), ID `5a0e10b0-0000-4000-8000-00000000000b`.
 - 서비스 `notes`, 경로 `POST /api/recovery/memo`. B로 로그인한 토큰만 실행할 수 있고 요청 본문은 읽지 않습니다.
 - 비공개 사본: DB의 `notes_backup`(서버는 읽기만), 감사 기록 `notes_audit`(추가·읽기만). 만드는 법은 `supabase/step10-backup.sql` 첫머리를 따릅니다.
 - 이 경로는 판정기의 허용 목록(`allowedRoutes`)에 넣지 않았습니다.
+
+복원 대조 절차 (B의 복원 요청 뒤, 서버가 순서대로 확인합니다):
+
+1. `notes_backup`의 그 한 건을 읽고, 요청한 B가 주인인지와 사본의 내용 해시가 맞는지 확인합니다. 아니면 바꾸지 않고 중단합니다.
+2. 그 한 건만 되살린 뒤 `notes`에서 다시 읽습니다.
+3. **ID**가 사본과 같은지 대조합니다.
+4. **소유자**가 사본과 같은지 대조합니다.
+5. **내용 해시**(`제목\n본문`의 SHA-256)가 사본과 같은지 대조합니다.
+6. 셋 다 같을 때만 성공(200)으로 답하고 `notes_audit`에 `verified`를 남깁니다. 다르면 502와 `mismatch`입니다. 다른 메모는 바꾸지 않습니다.
+
+직접 대조하려면 Supabase SQL Editor에서 실행합니다(본문은 출력하지 않습니다). 세 값이 모두 `true`여야 합니다.
+
+```sql
+select n.uid = b.uid as id_matches, n.owner_id = b.owner_id as owner_matches,
+  encode(sha256(convert_to(n.title || E'\n' || n.content, 'UTF8')), 'hex') = b.sha256 as hash_matches
+from public.notes_backup b left join public.notes n on n.uid = b.uid
+where b.uid = '5a0e10b0-0000-4000-8000-00000000000b';
+```
 
 ## 복구 뒤 다시 확인할 순서
 
