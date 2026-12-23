@@ -200,6 +200,14 @@ export function createStudentView() {
         for (const key of ['access', 'session', 'device']) {
           box.append(make('p', `${STATES[key][0]}: ${stateText(key, event.state?.[key])}`));
         }
+        // 연결되지 않은 조치: 비활성 버튼과 안내만 둔다. 클릭 처리와 요청은 없다. 목록이 비어 있으면 아무것도 만들지 않는다.
+        for (const action of event.supportedActions ?? []) {
+          const unsupported = make('button', `${action} 미지원`);
+          unsupported.type = 'button';
+          unsupported.disabled = true;
+          unsupported.className = 'btn';
+          box.append(unsupported, make('p', '아직 지원하지 않는 조치입니다. 조치 실행 연결은 준비 중입니다.'));
+        }
         return box;
       };
 
@@ -255,7 +263,108 @@ export function createStudentView() {
       renderList();
       return root;
     },
-    renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
+    renderStatus({ devices, sessions, notifications, diagnostics, mode }) {
+      // 호출할 때마다 새 DOM 을 만든다. 다시 불러와 성공하면 이전 실패 안내는 남지 않는다. 스스로 다시 요청하지 않는다.
+      const DEVICE = { compliant: '보안 기준 충족', noncompliant: '보안 기준 미충족', unknown: '확인 불가' };
+      const SESSION = { active: '활성', expired: '만료', revoked: '철회됨', unknown: '확인 불가' };
+      const RESOURCES = { me: '로그인 정보', apps: '업무 앱', events: '보안 기록', devices: '기기', sessions: '세션', access: '접속 판정', diagnostics: '도움정보' };
+      const MODES = { demo: '예제 자료', disconnected: '연결 없음', unknown: '확인 불가' };
+
+      const root = document.createElement('div');
+      const add = (tag, text, kind) => {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        if (kind) node.className = `state state-${kind}`;
+        root.append(node);
+        return node;
+      };
+      const stateText = (table, value) => (Object.hasOwn(table, value) ? `${table[value]}(${value})` : '확인 불가(unknown)');
+      const failure = (what, error) => {
+        const timeout = String(error?.code).includes('TIMEOUT') ? ' (시간 초과)' : '';
+        add('p', `${what} 불러오지 못했습니다${timeout}: ${error?.message || '원인 확인 불가'}`, 'error');
+      };
+      const RETRY = '다시 시도는 위쪽 다시 불러오기 버튼을 직접 누르세요.';
+
+      if (Object.hasOwn(MODES, mode)) add('p', `자료 상태: ${MODES[mode]}`, 'empty');
+
+      const list = (resource, { loading, what, empty, line }) => {
+        if (resource.status === 'loading') return add('p', loading, 'loading');
+        if (resource.status !== 'ok' || !Array.isArray(resource.data)) {
+          failure(what, resource.error);
+          return add('p', RETRY);
+        }
+        if (resource.data.length === 0) return add('p', empty, 'empty');
+        const ul = add('ul', '');
+        for (const item of resource.data) {
+          const li = document.createElement('li');
+          li.textContent = line(item);
+          ul.append(li);
+        }
+        return ul;
+      };
+
+      add('h3', '등록 기기');
+      list(devices, {
+        loading: '기기 목록을 불러오는 중', what: '기기 목록을', empty: '등록된 기기가 없습니다',
+        line: (d) => `${d.label || d.id}: ${stateText(DEVICE, d.status)}`,
+      });
+
+      add('h3', '현재 세션');
+      add('p', '세션은 지금 검증된 연결 하나만 표시합니다. 지난 세션 목록이 아닙니다.');
+      list(sessions, {
+        loading: '현재 세션을 불러오는 중', what: '현재 세션을', empty: '현재 연결이 없습니다',
+        line: (s) => `${s.id}: ${stateText(SESSION, s.status)}`,
+      });
+
+      add('h3', '알림');
+      if (!Array.isArray(notifications) || notifications.length === 0) {
+        add('p', '주의할 알림이 없습니다', 'empty');
+      } else {
+        const ul = add('ul', '');
+        for (const { resource, code, message } of notifications) {
+          const li = document.createElement('li');
+          const name = Object.hasOwn(RESOURCES, resource) ? RESOURCES[resource] : '자료';
+          li.textContent = `자료: ${name}(${resource}) · 코드: ${code} · ${message}`;
+          ul.append(li);
+        }
+      }
+
+      add('h3', '도움정보');
+      if (diagnostics.status === 'idle') {
+        add('p', '아직 조회하지 않았습니다. 제공 화면의 도움정보 불러오기 버튼을 누르세요.', 'empty');
+      } else if (diagnostics.status === 'loading') {
+        add('p', '도움정보를 불러오는 중', 'loading');
+      } else if (diagnostics.status !== 'ok' || !diagnostics.data) {
+        failure('도움정보를', diagnostics.error);
+        add('p', '다시 시도는 도움정보 불러오기 버튼을 직접 누르세요.');
+      } else {
+        // 아래 여섯 값만 골라 표시·복사한다. 그 밖의 값(열쇠·토큰 등)은 옮기지 않는다.
+        const { requestId, component, version, checkedAt, engine } = diagnostics.data;
+        const safe = [
+          ['requestId', requestId], ['component', component], ['version', version],
+          ['checkedAt', checkedAt], ['engine.mode', engine?.mode], ['engine.code', engine?.code],
+        ];
+        const report = safe.map(([key, value]) => `${key}: ${typeof value === 'string' && value ? value : '확인 불가'}`).join('\n');
+        const pre = add('pre', report);
+        add('p', '도움 요청에 붙여 넣을 수 있도록 위 값만 복사합니다.');
+        const button = add('button', '도움정보 복사');
+        button.type = 'button';
+        button.className = 'btn';
+        const result = add('p', '');
+        result.setAttribute('role', 'status');
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(report);
+            result.textContent = '도움정보를 클립보드에 복사했습니다.';
+          } catch {
+            pre.tabIndex = 0;
+            pre.focus();
+            result.textContent = '자동 복사를 사용할 수 없습니다. 위 내용을 선택해 Ctrl+C로 복사하세요.';
+          }
+        });
+      }
+      return root;
+    },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
     renderExplanation() { return '학생 구현 대기: 선택한 사건의 근거·규칙·현재 상태와 AI 설명을 연결하세요. 제안은 자동 실행하지 않습니다.'; },
