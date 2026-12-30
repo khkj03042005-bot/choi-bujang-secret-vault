@@ -521,6 +521,95 @@ export function createStudentView() {
       }
       return root;
     },
-    renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
+    renderAction({ status, event, actionId, target, receipt, observation, message, confirmationExpiresAt, error }) {
+      // 호출할 때마다 새 DOM 을 만든다. 이전 대상·요청·결과를 보관하지 않는다. 조치 버튼과 요청은 만들지 않는다.
+      const root = document.createElement('div');
+      const line = (text, kind) => {
+        const node = document.createElement('p');
+        node.textContent = text;
+        if (kind) node.className = `state state-${kind}`;
+        root.append(node);
+      };
+      const text = (value) => (typeof value === 'string' && value ? value : '확인 불가');
+      const time = (value) => {
+        const date = new Date(text(value));
+        return Number.isNaN(date.getTime()) ? '확인 불가' : `${date.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (KST)`;
+      };
+      const errorLines = () => {
+        if (!error) return;
+        line(`오류 코드: ${text(error.code)}`);
+        line(`오류 메시지: ${text(error.message)}`);
+      };
+      const UNKNOWN = '결과 불명(unknown)';
+      const REQUERY = '성공이나 효과 없음으로 판단하지 마세요. 조치를 다시 요청하지 말고 제공 화면의 「원천 결과만 재조회」로 결과만 확인하세요.';
+
+      if (status === 'idle') {
+        line('아직 미실행(idle)', 'empty');
+        if (message) line(message);
+        line('AI 제안은 실행이 아닙니다. 연동 시스템이 지원하는 조치가 없는 기록에는 「조치 준비」 버튼이 나오지 않으며, 이는 정상입니다.');
+        return root;
+      }
+
+      // 다른 사건·조치·요청의 결과는 현재 조치로 표시하지 않는다. receipt 에 없는 값은 비교하지 않는다.
+      const mismatch = (receipt?.eventId && receipt.eventId !== event?.id)
+        || (receipt?.actionId && receipt.actionId !== actionId);
+      if (mismatch) {
+        line(UNKNOWN, 'error');
+        line('받은 결과가 현재 사건·조치와 일치하지 않아 표시하지 않습니다.');
+        line(REQUERY);
+        return root;
+      }
+
+      if (status === 'loading') {
+        line('조치 준비 또는 결과 조회 중(loading). 아직 결과가 없습니다.', 'loading');
+      } else if (status === 'prepared') {
+        line('준비됨·미실행(prepared)', 'empty');
+        line(`확인 기한: ${time(confirmationExpiresAt)}`);
+        line('사람 확인이 필요합니다. 대상과 조치를 확인한 뒤 제공 화면의 「대상과 조치를 확인했으며 집행합니다」 버튼을 사용하세요.');
+      } else if (status === 'executing') {
+        line('서버에 전달 중(executing). 결과가 아직 없습니다.', 'loading');
+      } else if (status === 'pending') {
+        line('서버 접수·처리 중(pending). 서버가 받았다는 응답(ACK)은 효과가 아닙니다.', 'loading');
+        line('효과는 아직 확인되지 않았습니다. 「원천 결과만 재조회」로 확인하세요.');
+      } else if (status === 'succeeded' && observation?.effectApplied === true) {
+        line('효과 확인(succeeded)', 'ok');
+        line(`관측 시각: ${time(observation.observedAt)}`);
+        line('effectApplied: true');
+      } else if (status === 'denied' || status === 'failed') {
+        line(status === 'denied' ? '거절(denied)' : '실패(failed)', 'error');
+        line(`안내: ${message || error?.message || '추가 메시지 없음'}`);
+        errorLines();
+      } else if (status === 'expired') {
+        line('확인 기한 지남(expired)', 'error');
+        line('이번 준비로는 집행할 수 없습니다. 현재 사건에서 조치를 다시 준비하세요.');
+        errorLines();
+      } else if (status === 'error') {
+        line('요청 처리 안 됨(error)', 'error');
+        errorLines();
+      } else {
+        // unknown, 효과 관측이 없는 succeeded, 목록에 없는 status
+        line(UNKNOWN, 'error');
+        line(REQUERY);
+        errorLines();
+      }
+
+      if (event?.id) {
+        line(`사건 ID: ${event.id}`);
+        const ids = (event.evidence ?? []).map((row) => row.id);
+        line(`근거 ID: ${ids.length ? ids.join(', ') : '없음'}`);
+      }
+      if (actionId) line(`조치 ID(actionId): ${actionId}`);
+      if (target?.id) line(`대상 ID(target.id): ${target.id}`);
+      if (target?.generation !== undefined) line(`대상 세대(generation): ${target.generation}`);
+      if (receipt?.requestId) line(`요청 ID(requestId): ${receipt.requestId}`);
+      if (receipt?.receiptId) line(`영수증 ID(receiptId): ${receipt.receiptId}`);
+      if (receipt?.version !== undefined) line(`버전(version): ${receipt.version}`);
+
+      if (event?.id && receipt?.requestId) {
+        root.setAttribute('data-student-action-event', event.id);
+        root.setAttribute('data-student-action-request', receipt.requestId);
+      }
+      return root;
+    },
   };
 }
