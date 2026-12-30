@@ -1,3 +1,23 @@
+# 케셰브 보안 Agent (13단계 이후 학생 작업)
+
+직원이 자기 로그인 상태, 업무 앱 접속 판정, 접속 기록과 보안 경보, AI 설명, 설치 패키지 조회 결과를 보는 로컬 보안 앱입니다. 실행 방법, 구성도, 장애 복구, 미확인 항목은 [docs/STUDENT_RUNBOOK.md](docs/STUDENT_RUNBOOK.md)에 있습니다.
+
+- **기능:** 로그인·기기·세션 표시, 접속 판정, 접속 기록·XDR 경보, 알림·도움정보, AI 연결 점검과 사건 설명, 보안 조치 상태, 설치 패키지 취약점 조회
+- **구성:** 브라우저 → 로컬 앱 서버(`on-client/src/server.mjs`, `127.0.0.1:5189`) → 접근 제어·XDR 시스템 / AI 게이트웨이 / OSV. 외부 시스템 연결은 담당자의 설정과 권한이 필요합니다.
+- **지원 환경:** Windows 11 Pro, Windows PowerShell 5.1, Node.js 24.19.0(실행 도구 허용 범위 22~24), 시작 틀 0.2.22. 그 밖의 환경은 확인하지 않았습니다.
+- **제공과 학생 작성:** 서버·화면·연결 코드는 제공된 것이고, 학생이 구현한 것은 `on-client/student/extension.mjs`의 화면 함수입니다. Claude Code의 도움으로 작성했습니다.
+- **브랜치:** `stage13/identity-view`
+
+실행(앱 폴더 `on-client`의 PowerShell에서):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
+```
+
+실제 AI 설명, 실제 보안 조치, 실제 OSV 조회는 확인하지 않았습니다. 아래는 1~12단계 「탈환 작전실」의 기록입니다.
+
+---
+
 # BYTE BACK 방어전 · 12단계 「탈환 작전실을 완성합니다」
 
 ## 탈환 작전실
