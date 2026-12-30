@@ -434,31 +434,90 @@ export function createStudentView() {
       return root;
     },
     renderExplanation({ event, explanation }) {
-      // 17단계 기초 표시. 근거·규칙·현재 상태 연결은 18단계에서 넓힌다.
+      // 호출할 때마다 새 DOM 을 만든다. 이전 설명과 성공 속성은 남지 않는다. 실행 버튼은 만들지 않는다.
+      const STATES = { access: '접속', session: '세션', device: '기기' };
       const root = document.createElement('div');
-      const line = (text, kind) => {
-        const node = document.createElement('p');
+      const add = (tag, text, kind) => {
+        const node = document.createElement(tag);
         node.textContent = text;
         if (kind) node.className = `state state-${kind}`;
         root.append(node);
+        return node;
+      };
+      const line = (text, kind) => add('p', text, kind);
+      const list = (items) => {
+        const ul = add('ul', '');
+        for (const item of items) {
+          const li = document.createElement('li');
+          li.textContent = item;
+          ul.append(li);
+        }
       };
       const text = (value) => (typeof value === 'string' && value ? value : '확인 불가');
       const status = explanation?.status;
 
-      if (status === 'idle') {
+      // 실패는 event 가 없어도 먼저 보여 준다.
+      if (status === 'error') {
+        const code = explanation.error?.code;
+        line('AI 설명 실패', 'error');
+        line(`오류 코드: ${text(code)}`);
+        line(`오류 메시지: ${text(explanation.error?.message)}`);
+        if (code === 'ON_AI_INVALID_INPUT') line('실패 이유: 설명에 필요한 근거·규칙이 부족하거나 확인되지 않습니다.');
+        if (code === 'ON_AI_INVALID_OUTPUT') line('실패 이유: 근거가 맞지 않거나 이미 실행했다고 답하는 등 조건에 어긋난 설명은 사용할 수 없습니다.');
+        line('기록은 그대로입니다. AI 설명 실패는 과제 실패가 아닙니다.');
+        return root;
+      }
+      if (!event) {
+        line('보안 기록에서 기록을 먼저 고르세요.', 'empty');
+        return root;
+      }
+      if (status === 'loading') {
+        line(`사건 ID: ${text(event.id)}`);
+        line('설명 요청 중', 'loading');
+        return root;
+      }
+      if (status !== 'ok' || !explanation.data) {
         line('사건 설명 요청 전', 'empty');
-      } else if (status === 'loading') {
-        line('사건 설명 요청 중', 'loading');
-      } else if (status === 'ok' && event?.id && explanation.data?.summary) {
-        // 설명 성공 표식은 이 분기에서만 붙인다.
-        root.setAttribute('data-student-explanation-event', event.id);
-        line(`사건 ID: ${event.id}`);
-        line(`AI 설명 요약: ${explanation.data.summary}`);
+        return root;
+      }
+
+      const { summary, evidenceIds, proposals, requiresHumanConfirmation, executed } = explanation.data;
+      const evidence = new Map((event.evidence ?? []).map((row) => [row.id, row.text]));
+      const cites = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => evidence.has(id));
+      if (executed !== false || requiresHumanConfirmation !== true) {
+        line('설명을 사용할 수 없습니다: 실행되지 않았고 사람 확인이 필요하다는 조건이 확인되지 않습니다.', 'error');
+        return root;
+      }
+      if (!summary || !cites(evidenceIds) || !Array.isArray(proposals) || !proposals.every((p) => cites(p?.evidenceIds))) {
+        line('설명을 사용할 수 없습니다: 근거가 맞지 않습니다.', 'error');
+        return root;
+      }
+
+      // 설명 성공 표식은 위 검사를 모두 지난 경우에만 붙인다.
+      root.setAttribute('data-student-explanation-event', event.id);
+      line(`사건 ID: ${event.id}`);
+      add('h4', 'AI 설명(참고용)');
+      line(summary);
+      line('AI 설명은 해석입니다. 사실 판단은 아래 근거와 연동 시스템이 알려 준 상태를 기준으로 하세요.');
+
+      add('h4', '근거');
+      list(evidenceIds.map((id) => `${id} — ${evidence.get(id)}`));
+
+      add('h4', '규칙');
+      list((event.rules ?? []).map((rule) => `${rule.id} — ${rule.text}`));
+
+      add('h4', '확인할 수 없는 상태');
+      const unknown = Object.keys(STATES).filter((key) => event.state?.[key] === 'unknown');
+      if (unknown.length === 0) line('없음');
+      else list(unknown.map((key) => `${STATES[key]}: 확인 불가(unknown)`));
+
+      add('h4', '조치 제안');
+      if (proposals.length === 0) {
+        line(event.supportedActions?.length === 0
+          ? '연동 시스템이 지원하는 조치가 없어 제안이 없습니다(정상).'
+          : 'AI가 제안한 조치가 없습니다.');
       } else {
-        line('사건 설명 실패', 'error');
-        line(`오류 코드: ${text(explanation?.error?.code)}`);
-        line(`오류 메시지: ${text(explanation?.error?.message)}`);
-        line('보안 기록은 그대로입니다.');
+        list(proposals.map((p) => `${p.action}: ${p.reason} (사람 확인이 필요하며 실행되지 않았습니다)`));
       }
       return root;
     },
