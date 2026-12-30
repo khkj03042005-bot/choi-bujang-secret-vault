@@ -365,7 +365,89 @@ export function createStudentView() {
       }
       return root;
     },
-    renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
+    renderVulnerabilities({ status, data, error }) {
+      // 호출할 때마다 새 DOM 을 만든다. 조회 중·오류 때 이전 표가 남지 않는다. 스스로 조회하지 않는다.
+      const SCAN = {
+        complete: ['모두 조회(complete)', 'ok', '조회 대상 패키지를 모두 조회했습니다.'],
+        partial: ['일부 조회 실패(partial)', 'error', '일부 패키지는 조회를 확인할 수 없습니다. 전체 결과로 판단하지 마세요.'],
+        not_checked: ['아직 조회 안 함(not_checked)', 'empty', '승인된 공개 조회 대상이 없어 조회하지 않았습니다. 취약점이 없다는 뜻이 아닙니다.'],
+        not_configured: ['조회 준비 미완료(not_configured)', 'empty', '조회 대상 프로젝트 설정이 필요합니다. 취약점이 없다는 뜻이 아닙니다.'],
+        unverifiable: ['lock 파일 확인 불가(unverifiable)', 'error', 'package-lock.json을 확인할 수 없어 조회하지 않았습니다. 취약점이 없다는 뜻이 아닙니다.'],
+      };
+      const PACKAGE = {
+        known_vulnerabilities: '알려진 항목 있음(known_vulnerabilities)',
+        none_found: '알려진 항목 없음(none_found) · 이번 조회 범위에서 알려진 항목이 없다는 뜻입니다.',
+        unverifiable: '조회 확인 불가(unverifiable)',
+      };
+      const RETRY = '다시 조회하려면 「설치 패키지 조회」 버튼을 직접 누르세요.';
+
+      const root = document.createElement('div');
+      const line = (parent, text, kind) => {
+        const node = document.createElement('p');
+        node.textContent = text;
+        if (kind) node.className = `state state-${kind}`;
+        parent.append(node);
+      };
+      const text = (value) => (typeof value === 'string' && value ? value : '확인 불가');
+
+      if (status === 'idle') {
+        line(root, '조회 전', 'empty');
+        return root;
+      }
+      if (status === 'loading') {
+        line(root, '조회 중', 'loading');
+        return root;
+      }
+      if (status !== 'ok' || !data || !Object.hasOwn(SCAN, data.status)) {
+        line(root, `조회 실패: ${text(error?.message)}`, 'error');
+        if (error?.code) line(root, `오류 코드: ${error.code}`);
+        line(root, '취약점이 없다는 뜻이 아닙니다.');
+        line(root, RETRY);
+        return root;
+      }
+
+      const [label, kind, note] = SCAN[data.status];
+      line(root, `전체 조회 상태: ${label}`, kind);
+      line(root, note);
+      // 전달된 값만 표시한다.
+      if (data.lockfileVersion !== undefined) line(root, `lockfileVersion: ${data.lockfileVersion}`);
+      if (data.lockfileHash) line(root, `lockfileHash: ${data.lockfileHash}`);
+      if (data.checkedAt) line(root, `checkedAt: ${data.checkedAt}`);
+
+      const packages = Array.isArray(data.packages) ? data.packages : [];
+      if (packages.length > 0) {
+        const ul = document.createElement('ul');
+        for (const pkg of packages) {
+          const li = document.createElement('li');
+          li.setAttribute('data-student-package-name', pkg.name);
+          li.setAttribute('data-student-package-version', pkg.version);
+          const found = Array.isArray(pkg.vulnerabilities) ? pkg.vulnerabilities : [];
+          const state = pkg.status === 'unverifiable' && found.length > 0
+            ? '일부 확인·전체 조회 확인 불가(unverifiable)'
+            : Object.hasOwn(PACKAGE, pkg.status) ? PACKAGE[pkg.status] : '조회 확인 불가';
+          line(li, `name: ${text(pkg.name)}`);
+          line(li, `version(설치된 정확한 버전): ${text(pkg.version)}`);
+          line(li, `status: ${state}`);
+          line(li, `source: ${text(pkg.source)}`);
+          line(li, `checkedAt: ${text(pkg.checkedAt)}`);
+          // 일부 조회에 실패해도 이미 받은 취약점 ID 는 모두 보여 준다.
+          if (found.length > 0) {
+            const list = document.createElement('ul');
+            for (const item of found) {
+              const row = document.createElement('li');
+              row.textContent = `id: ${text(item.id)} · modified(수정 시각): ${text(item.modified)}`;
+              list.append(row);
+            }
+            li.append(list);
+          }
+          ul.append(li);
+        }
+        root.append(ul);
+      }
+      line(root, '조회 결과에 항목이 없어도 패키지나 앱 전체가 안전하다는 보장은 아닙니다.');
+      line(root, RETRY);
+      return root;
+    },
     renderAiConnection({ status, mode, data, error, checkedAt }) {
       // 호출할 때마다 새 DOM 을 만든다. 이전 점검 결과를 보관하지 않으므로 idle·재점검 때 옛 안내가 남지 않는다. 스스로 다시 점검하지 않는다.
       const AUDIENCE = { test: '시험 연결 점검(test)', verified: '앱 권한 확인 후 점검(verified)' };
