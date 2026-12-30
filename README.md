@@ -1,6 +1,6 @@
 # 케셰브 보안 Agent (13단계 이후 학생 작업)
 
-직원이 자기 로그인 상태, 업무 앱 접속 판정, 접속 기록과 보안 경보, AI 설명, 설치 패키지 조회 결과를 보는 로컬 보안 앱입니다. 실행 방법, 구성도, 장애 복구, 미확인 항목은 [docs/STUDENT_RUNBOOK.md](docs/STUDENT_RUNBOOK.md)에 있습니다.
+직원이 자기 로그인 상태, 업무 앱 접속 판정, 접속 기록과 보안 경보, AI 설명, 설치 패키지 조회 결과를 보는 로컬 보안 앱입니다. 실행 방법, 구성도, 장애 복구, 미확인 항목은 [docs/STUDENT_RUNBOOK.md](docs/STUDENT_RUNBOOK.md)에, 새 폴더 재현 기록과 릴리스 상태(검증 중인 버전)는 [docs/STUDENT_REPRODUCTION.md](docs/STUDENT_REPRODUCTION.md)에 있습니다.
 
 - **기능:** 로그인·기기·세션 표시, 접속 판정, 접속 기록·XDR 경보, 알림·도움정보, AI 연결 점검과 사건 설명, 보안 조치 상태, 설치 패키지 취약점 조회
 - **구성:** 브라우저 → 로컬 앱 서버(`on-client/src/server.mjs`, `127.0.0.1:5189`) → 접근 제어·XDR 시스템 / AI 게이트웨이 / OSV. 외부 시스템 연결은 담당자의 설정과 권한이 필요합니다.
