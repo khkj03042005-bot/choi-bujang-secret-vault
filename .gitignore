@@ -2,6 +2,8 @@ artifacts/
 bundle-notes.json
 .env
 .env.*
+# 비밀 없는 설정 견본은 커밋합니다.
+!on-client/.env.example
 node_modules/
 public/aleph.json
 
